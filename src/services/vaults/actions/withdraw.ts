@@ -31,18 +31,6 @@ export async function makeVaultWithdrawIx({
   const vault = await fetchGammaLpVault(rpc, lpVault);
   const vaultTokenProgram = tokenProgram ?? (await resolveVaultTokenProgram(rpc, vault.assetsMint));
 
-  // `fee_recipient` is the share token account that receives fee shares and is passed as-is. With
-  // fees off it's the default address, and the program still deserializes whatever fills the slot,
-  // so the historical placeholder (the default address's asset ATA, which exists on-chain) is sent.
-  const [feeRecipientAccount] =
-    vault.feeRecipient === DEFAULT_ADDRESS
-      ? await findAssociatedTokenPda({
-          mint: vault.assetsMint,
-          owner: DEFAULT_ADDRESS,
-          tokenProgram: vaultTokenProgram,
-        })
-      : [vault.feeRecipient];
-
   return [
     await makeGammaWithdrawIx({
       user: authority,
@@ -50,7 +38,7 @@ export async function makeVaultWithdrawIx({
       assetsAccount: vault.assetsAccount,
       assetsMint: vault.assetsMint,
       sharesMint: vault.sharesMint,
-      feeRecipientAccount,
+      feeRecipientAccount: vault.feeRecipient === DEFAULT_ADDRESS ? undefined : vault.feeRecipient,
       tokenProgram: vaultTokenProgram,
       sharesAmount: BigInt(new BigNumber(sharesAmount).toFixed(0)),
     }),
