@@ -81,7 +81,7 @@ export async function makeAddPermissionlessStakedBankIx(
   const lstMint = findPoolMintAddress(poolAddress);
   const onRampAddress = findPoolOnRampAddress(poolAddress);
 
-  const remainingKeys = [pythOracle, lstMint, solPool];
+  const remainingKeys = [pythOracle, lstMint, solPool, onRampAddress];
 
   const ix = await instructions.makePoolAddPermissionlessStakedBankIx(
     program,

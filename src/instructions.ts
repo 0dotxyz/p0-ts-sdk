@@ -888,10 +888,11 @@ async function makePoolAddPermissionlessStakedBankIx(
     tokenProgram?: PublicKey;
   },
   /**
-   * The remaining accounts required for this instruction. Should include:
-   * - pythOracle: The pyth oracle key (non writable & non signer)
-   * - solPool: The sol pool key (non writable & non signer)
-   * - bankMint: The bank mint key (non writable & non signer)
+   * The remaining accounts required for this instruction, in order (all non writable & non signer):
+   * - pythOracle: The pyth oracle key
+   * - bankMint: The bank mint key
+   * - solPool: The sol pool key
+   * - poolOnramp: The on-ramp key
    */
   remainingAccounts: AccountMeta[] = [],
   args: {
