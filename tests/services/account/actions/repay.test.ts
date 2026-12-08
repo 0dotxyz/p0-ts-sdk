@@ -1,12 +1,13 @@
 import {
   address,
   createNoopSigner,
+  getU64Decoder,
   unwrapOption,
   type Address,
   type Instruction,
 } from "@solana/kit";
 import { BigNumber } from "bignumber.js";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { addr, key, LATEST_BLOCKHASH } from "../../../helpers/addresses";
 import { makeAccount, makeBalance, makeBank } from "../../../helpers/factories";
@@ -24,6 +25,18 @@ import { SolanaTransaction, TransactionFormat } from "~/services/transaction";
 const programAddress = address("MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA");
 const tokenProgram = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 const swapProgram = address("JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4");
+const systemProgram = address("11111111111111111111111111111111");
+
+const wrappedLamports = (ixs: readonly Instruction[]) =>
+  getU64Decoder().decode(
+    ixs.find((ix) => ix.programAddress === systemProgram)?.data ?? new Uint8Array(12),
+    4
+  );
+// Pins now to `seconds` after the SOL bank last accrued interest
+const atSolBankAge = (seconds: number) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime((mainnetBanks.sol.lastUpdate + seconds) * 1000);
+};
 
 // The account's SOL debt is repaid from a deposit in a copy of the SOL bank
 const copyOfSol = (fill: number, mint: BankType["mint"]): BankType => ({
@@ -193,7 +206,12 @@ describe("makeRepayTx", () => {
 });
 
 describe("makeRepayIx", () => {
-  it("matches the v2.8.3 instructions for a SOL repay-all", async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("matches the v2.8.3 instructions for a SOL repay-all, but for the accrual it wraps", async () => {
+    atSolBankAge(0);
     const ixs = await makeRepayIx({
       ...depositParams,
       bank: mainnetBanks.sol,
@@ -201,6 +219,37 @@ describe("makeRepayIx", () => {
       repayAll: true,
     });
     expect(toWire(ixs)).toEqual(v283Cases.repaySolAll);
+  });
+
+  it("wraps what a SOL debt accrues until two minutes from now on a repay-all only", async () => {
+    atSolBankAge(60);
+    const wrapped = async (repayAll: boolean) =>
+      wrappedLamports(
+        await makeRepayIx({ ...depositParams, bank: mainnetBanks.sol, amount: 1000, repayAll })
+      );
+
+    // 789_190 lamports at twice the 6.9% APR over 60s + 120s, plus the fixed 10_000 every wrap adds
+    expect(await wrapped(true)).toBe(1_000_000_789_190n + 10_000n);
+    expect(await wrapped(false)).toBe(1_000_000_000_000n + 10_000n);
+  });
+
+  it("counts the balance's borrow premium in what a SOL repay-all wraps", async () => {
+    atSolBankAge(60);
+    const bank = { ...mainnetBanks.sol, premiumActive: true };
+    const { marginfiAccount } = depositParams;
+    const balances = marginfiAccount.balances.map((balance) =>
+      balance.bankPk === bank.address ? { ...balance, premiumRate: new BigNumber(0.05) } : balance
+    );
+
+    const ixs = await makeRepayIx({
+      ...depositParams,
+      marginfiAccount: { ...marginfiAccount, balances },
+      bank,
+      amount: 1000,
+      repayAll: true,
+    });
+    // At twice 6.9% + 5% over 60s + 120s
+    expect(wrappedLamports(ixs)).toBe(1_000_001_359_967n + 10_000n);
   });
 });
 

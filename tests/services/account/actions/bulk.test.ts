@@ -6,14 +6,15 @@ import {
   type Address,
   type Instruction,
 } from "@solana/kit";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { addr } from "../../../helpers/addresses";
 import { makeAccount, makeBalance, makeBank } from "../../../helpers/factories";
 import { isMarginfiIx } from "../../../helpers/ix";
+import { mainnetBanks } from "../../../helpers/mainnet";
 import { fakeRpc } from "../../../helpers/rpc";
 
-import { MAX_ACCOUNT_LOCKS, MAX_BALANCES, WSOL_MINT } from "~/constants";
+import { MAX_ACCOUNT_LOCKS, MAX_BALANCES } from "~/constants";
 import { TransactionBuildingErrorCode } from "~/errors";
 import instructions, { MarginfiInstruction } from "~/instructions";
 import {
@@ -39,7 +40,8 @@ const bank = (mint: Address = addr()) => makeBank({ mint, mintDecimals: 9 });
 const balance = (b: BankType, side: "asset" | "liability", shares = 2e9) =>
   makeBalance(b, side, shares);
 
-const sol = bank(WSOL_MINT);
+// The SOL bank's borrow rate sizes what a repay-all wraps over the debt
+const sol = mainnetBanks.sol;
 const usdc = bank();
 const positions = Array.from({ length: MAX_BALANCES }, () => bank());
 const bankMap = new Map([sol, usdc, ...positions].map((b) => [b.address, b]));
@@ -135,7 +137,13 @@ const foreignIx = (keyCount = 0): Instruction => ({
 });
 
 describe("makeBulkRepayTx", () => {
-  it("wraps a little over a SOL debt and closes the wSOL account after the repays", async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("wraps a SOL debt plus what it accrues before landing, and closes the wSOL account after", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(sol.lastUpdate * 1000);
     const { transactions } = await bulkRepay(makeAccount([balance(sol, "liability")]), [
       sol.address,
     ]);
@@ -143,8 +151,9 @@ describe("makeBulkRepayTx", () => {
 
     const transfer = all.find((ix) => ix.programAddress === systemProgram);
     const lamports = getU64Decoder().decode(transfer?.data ?? new Uint8Array(12), 4);
-    // 2 SOL debt + 0.1%, plus the fixed 10_000 lamports every wrap adds
-    expect(lamports).toBe(2_002_000_000n + 10_000n);
+    // 2_452_286_108.7 lamports owed, 1_290 more at twice the 6.9% APR over the 120s headroom, plus
+    // the fixed 10_000 lamports every wrap adds
+    expect(lamports).toBe(2_452_287_398n + 10_000n);
 
     const last = all[all.length - 1];
     expect(last.programAddress).toBe(tokenProgram);

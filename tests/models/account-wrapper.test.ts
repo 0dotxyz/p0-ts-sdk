@@ -1,5 +1,5 @@
 import { address, createNoopSigner, type Instruction } from "@solana/kit";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { makeAccount, makeBalance, makeBank } from "../helpers/factories";
 import { isMarginfiIx } from "../helpers/ix";
@@ -74,7 +74,14 @@ describe("MarginfiAccountWrapper", () => {
     ],
   };
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it.each(Object.keys(cases) as (keyof typeof cases)[])("%s matches v2.8.3", async (name) => {
+    // At the fixture's snapshot, which sizes what a SOL repay-all wraps over its debt
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(mainnetBanks.sol.lastUpdate * 1000);
     expect(toWire(await cases[name]())).toEqual(v283Cases[name]);
   });
 

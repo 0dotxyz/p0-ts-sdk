@@ -3,6 +3,7 @@ import {
   createNoopSigner,
   getBase16Decoder,
   getBase64Encoder,
+  getU64Encoder,
   isSignerRole,
   isWritableRole,
   type Instruction,
@@ -20,8 +21,18 @@ const base64 = getBase64Encoder();
 const programAddress = address("MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA");
 const tokenProgram = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 
-// Instructions the v2.8.3 (Anchor) builders built from the inputs below
-export const v283Cases = expected.cases;
+// Instructions the v2.8.3 (Anchor) builders built from the inputs below, except the SOL repay-all:
+// v2.8.3 wrapped the 0.75 SOL debt + 10_000 lamports. It now also wraps what the debt accrues, 394
+// lamports at twice the SOL bank's 6.9% APR over the 120s headroom when now is its `lastUpdate`.
+const repaySolAllWrap = getBase16Decoder().decode(getU64Encoder().encode(750_000_394n + 10_000n));
+export const v283Cases = {
+  ...expected.cases,
+  repaySolAll: expected.cases.repaySolAll.map((ix) =>
+    ix.programAddress === "11111111111111111111111111111111"
+      ? { ...ix, data: `02000000${repaySolAllWrap}` }
+      : ix
+  ),
+};
 
 const driftSpotMarket = decodeDriftSpotMarket(base64.encode(expected.venues.driftSpotMarket));
 const jupLendingState = decodeJupLendingState(

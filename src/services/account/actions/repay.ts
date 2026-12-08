@@ -21,12 +21,14 @@ import {
   MakeRepayIxParams,
   MakeRepayTxParams,
   MakeRepayWithCollatTxParams,
+  MarginfiAccountType,
   SwapQuoteResult,
 } from "../types";
 import {
   isWholePosition,
   computeFlashloanSwapConstraints,
   compileFlashloanPrecheck,
+  getBalance,
 } from "../utils";
 
 import { appendPremiumRefresh, makeCreateMissingAtaIxs } from "./account-lifecycle";
@@ -37,7 +39,13 @@ import { makeWithdrawIx } from "./withdraw";
 import { MAX_ACCOUNT_LOCKS, WSOL_MINT } from "~/constants";
 import { TransactionBuildingError } from "~/errors";
 import instructions from "~/instructions";
-import { AssetTag } from "~/services/bank";
+import {
+  AssetTag,
+  BankType,
+  computeInterestRates,
+  EXECUTION_HEADROOM_SECONDS,
+  SECONDS_PER_YEAR,
+} from "~/services/bank";
 import { makeRefreshIntegrationBanksIxs } from "~/services/price";
 import {
   getTotalAccountKeys,
@@ -52,10 +60,34 @@ import {
 } from "~/services/transaction";
 import { nativeToUi, uiToNative } from "~/utils";
 
+// The rate can rise before the repay lands: utilization past the curve's kink, the group program
+// fee `computeInterestRates` leaves out, a premium refresh
+const REPAY_ALL_RATE_SAFETY_FACTOR = 2;
+
+// Repay-all repays the debt as of execution. Past the bank snapshot `amount` was sized from, the debt
+// accrues interest and premium until the tx lands, within its blockhash's 150 slots (~60s at 400ms
+// slots): EXECUTION_HEADROOM_SECONDS covers that twice over.
+function computeRepayAllAccrual(
+  bank: BankType,
+  marginfiAccount: MarginfiAccountType,
+  amount: BigNumber
+): BigNumber {
+  const { premiumRate } = getBalance(bank.address, marginfiAccount.balances);
+  const rate = computeInterestRates(bank).borrowingRate.plus(bank.premiumActive ? premiumRate : 0);
+  const seconds = Math.max(0, Date.now() / 1000 - bank.lastUpdate) + EXECUTION_HEADROOM_SECONDS;
+  return amount
+    .times(rate)
+    .times(REPAY_ALL_RATE_SAFETY_FACTOR)
+    .times(seconds)
+    .div(SECONDS_PER_YEAR);
+}
+
 /**
  * Repays `amount` (UI units of the bank's mint) of `bank`'s liability; `repayAll` closes the
  * balance. A wSOL repay first wraps native SOL, net of `opts.wSolBalanceUi`, unless
- * `opts.wrapSol` is false.
+ * `opts.wrapSol` is false. A repay-all wraps on top what the debt can accrue before it lands: at
+ * twice the sum of the bank's borrow rate and the balance's premium rate, from the bank's
+ * `lastUpdate` until two minutes from now.
  */
 export async function makeRepayIx({
   programAddress,
@@ -70,8 +102,10 @@ export async function makeRepayIx({
   const repayIxs: Instruction[] = [];
 
   if (bank.mint === WSOL_MINT && (opts.wrapSol ?? true)) {
+    const debt = new BigNumber(amount);
+    const accrual = repayAll ? computeRepayAllAccrual(bank, marginfiAccount, debt) : 0;
     repayIxs.push(
-      ...(await makeWrapSolIxs(authority, new BigNumber(amount).minus(opts.wSolBalanceUi ?? 0)))
+      ...(await makeWrapSolIxs(authority, debt.plus(accrual).minus(opts.wSolBalanceUi ?? 0)))
     );
   }
 
