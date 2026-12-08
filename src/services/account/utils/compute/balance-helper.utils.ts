@@ -3,6 +3,8 @@ import BigNumber from "bignumber.js";
 
 import { BalanceType, MarginfiAccountType, OrderType } from "../../types";
 
+import { EMPTY_BALANCE_THRESHOLD } from "~/constants";
+
 /**
  * Balance Helper Utilities
  * ========================
@@ -88,10 +90,6 @@ export function getBalance(bankAddress: PublicKey, balances: BalanceType[]): Bal
   );
 }
 
-// The program's `EMPTY_BALANCE_THRESHOLD`: `Balance::get_side` ignores shares below 1, and a deposit
-// that pays off a debt can leave such dust liability shares on what is now a collateral balance.
-const EMPTY_BALANCE_THRESHOLD = 1;
-
 /**
  * Maps an order's balance tags to the collateral (asset) and debt (liability) banks of the
  * account that owns it, without throwing: a leg whose tagged balance was closed comes back null
@@ -109,6 +107,8 @@ export function resolveOrderLegs(
     (balance) => balance.active && balance.tag !== 0 && order.tags.includes(balance.tag)
   );
 
+  // A deposit that pays off a debt can leave dust liability shares, under the threshold, on what
+  // is now a collateral balance
   return {
     collateralBank:
       taggedBalances.find(

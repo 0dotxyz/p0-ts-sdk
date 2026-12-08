@@ -38,7 +38,11 @@ const runner =
     provider: SwapProvider.JUPITER,
   });
 
-async function swapDebtTx(opts: { swapEngineRunner: SwapEngineRunner; swapOpts?: SwapOpts }) {
+async function swapDebtTx(opts: {
+  swapEngineRunner: SwapEngineRunner;
+  swapOpts?: SwapOpts;
+  repayAmount?: number;
+}) {
   const { transactions, actionTxIndex } = await makeSwapDebtTx({
     program,
     marginfiAccount,
@@ -52,6 +56,7 @@ async function swapDebtTx(opts: { swapEngineRunner: SwapEngineRunner; swapOpts?:
       repayBank: oldDebt,
       tokenProgram: TOKEN_PROGRAM_ID,
       totalPositionAmount: 0.123456789123,
+      repayAmount: opts.repayAmount,
       marketPrice: 150,
     },
     borrowOpts: { borrowBank: newDebt, tokenProgram: TOKEN_PROGRAM_ID, marketPrice: 1 },
@@ -65,16 +70,27 @@ async function swapDebtTx(opts: { swapEngineRunner: SwapEngineRunner; swapOpts?:
 type RepayArgs = { amount: BN; repayAll: boolean | null };
 
 describe("makeSwapDebtTx", () => {
-  it("repays all of a debt that isn't a whole number of native units", async () => {
-    const tx = await swapDebtTx({ swapEngineRunner: runner("124000000", "123400000") });
+  it("repays all when the expected output covers the debt rounded up, though the minimum doesn't", async () => {
+    const tx = await swapDebtTx({ swapEngineRunner: runner("123456790", "123400000") });
     expect(marginfiIxArgs<RepayArgs>(tx, "lendingAccountRepay").repayAll).toBe(true);
   });
 
-  it("repays the minimum output, not all, when the quote falls short of the debt", async () => {
+  it("repays the minimum output, not all, for a partial request whose output tops the debt", async () => {
+    const tx = await swapDebtTx({
+      swapEngineRunner: runner("124000000", "100000000"),
+      repayAmount: 0.1,
+    });
+    const repay = marginfiIxArgs<RepayArgs>(tx, "lendingAccountRepay");
+    expect(repay.repayAll).toBeFalsy();
+    expect(repay.amount.toString()).toBe("100000000");
+  });
+
+  it("leaves a liability share when the expected output falls short of the debt", async () => {
+    // 123456789 would leave 0.123 native units, under the share a partial repay must leave
     const tx = await swapDebtTx({ swapEngineRunner: runner("123456789", "123456789") });
     const repay = marginfiIxArgs<RepayArgs>(tx, "lendingAccountRepay");
     expect(repay.repayAll).toBeFalsy();
-    expect(repay.amount.toString()).toBe("123456789");
+    expect(repay.amount.toString()).toBe("123456788");
   });
 
   it("borrows what a pinned route takes in and repays its minimum output", async () => {
