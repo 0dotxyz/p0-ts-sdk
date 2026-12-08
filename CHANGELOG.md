@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.0.0-next.5
+
+### Patch Changes
+
+- 5e1befd: `makeVaultWithdrawIx` (and `makeVaultWithdrawTx`) leave the optional `fee_recipient_account` out when the vault's fees are off, instead of filling it with the default address's ATA for the vault's asset mint. Anyone can close that ATA, and once the wSOL one was closed every withdraw from SOL vaults failed with `AccountNotInitialized` (3012) on `fee_recipient_account`.
+
 ## 3.0.0-next.4
 
 ### Minor Changes
