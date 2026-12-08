@@ -1,5 +1,6 @@
 import { BN } from "@coral-xyz/anchor";
-import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { PublicKey, TransactionInstruction, VersionedTransaction } from "@solana/web3.js";
+import { BigNumber } from "bignumber.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,7 +13,15 @@ import {
   txBuildingConnection,
 } from "../../../helpers/marginfi";
 
-import { makeSwapDebtTx, SwapEngineRunner, SwapOpts, SwapProvider } from "~/services/account";
+import { TransactionBuildingError } from "~/errors";
+import {
+  makeBridgedSwapDebtTx,
+  makeSwapDebtTx,
+  SwapEngineRunner,
+  SwapOpts,
+  SwapProvider,
+} from "~/services/account";
+import { BankType, OperationalState } from "~/services/bank";
 import { TOKEN_PROGRAM_ID } from "~/vendor/spl";
 
 const collateral = bank();
@@ -126,5 +135,85 @@ describe("makeSwapDebtTx", () => {
     const repay = marginfiIxArgs<RepayArgs>(tx, "lendingAccountRepay");
     expect(repay.amount.toString()).toBe("99000000");
     expect(repay.repayAll).toBeFalsy();
+  });
+});
+
+describe("makeBridgedSwapDebtTx", () => {
+  it("repays only the guaranteed output of a bridge the account already owed a little of", async () => {
+    const borrowable = (b: BankType): BankType => ({
+      ...b,
+      config: {
+        ...b.config,
+        operationalState: OperationalState.Operational,
+        borrowLimit: new BigNumber(1e18),
+      },
+    });
+    const source = bank();
+    const bridge = borrowable(bank());
+    const destination = borrowable(bank());
+    const banks = new Map(
+      [collateral, source, bridge, destination].map((b) => [b.address.toBase58(), b])
+    );
+    // 10 of the source debt, and 0.001 of the bridge already owed
+    const owing = account([
+      balance(collateral, "asset", 1_000e9),
+      balance(source, "liability", 10e9),
+      balance(bridge, "liability", 1e6),
+    ]);
+    const quote = (inAmount: string, outAmount: string, otherAmountThreshold: string) => ({
+      swapInstructions: [
+        new TransactionInstruction({ programId: swapProgram, keys: [], data: Buffer.from([1]) }),
+      ],
+      setupInstructions: [],
+      swapLuts: [],
+      quoteResponse: { inAmount, outAmount, otherAmountThreshold, slippageBps: 50 },
+      outputAmountNative: new BN(otherAmountThreshold),
+      provider: SwapProvider.JUPITER,
+    });
+    const priced = { priceRealtime: { price: new BigNumber(1) } };
+
+    const result = await makeBridgedSwapDebtTx({
+      program,
+      marginfiAccount: owing,
+      connection: txBuildingConnection,
+      bankMap: banks,
+      oraclePrices: new Map(
+        [source, bridge, destination].map((b) => [b.address.toBase58(), priced])
+      ) as never,
+      bankMetadataMap: {},
+      assetShareValueMultiplierByBank: new Map(),
+      repayOpts: {
+        repayBank: source,
+        tokenProgram: TOKEN_PROGRAM_ID,
+        totalPositionAmount: 10,
+        marketPrice: 1,
+      },
+      borrowOpts: { borrowBank: destination, tokenProgram: TOKEN_PROGRAM_ID, marketPrice: 1 },
+      swapOpts: {},
+      overrideInferAccounts: { group: owing.group },
+      bridgeOpts: {
+        bridgeCandidateMints: [bridge.mint],
+        tokenProgramByMint: new Map([[bridge.mint.toBase58(), TOKEN_PROGRAM_ID]]),
+      },
+      swapEngineRunner: async (request) => {
+        if (request.outputMint === source.mint.toBase58()) {
+          if (request.inputMint === destination.mint.toBase58()) {
+            throw TransactionBuildingError.swapQuoteFailed("test", "", "", "no direct route");
+          }
+          // Open leg: 0.07 of the bridge into all of the source debt
+          return quote("70000000", "10100000000", "10100000000");
+        }
+        // Close leg: expected 0.0715 tops the 0.071 bridge debt, guaranteed 0.0698 doesn't
+        return quote("75000000", "71500000", "69800000");
+      },
+    });
+
+    expect(result.bridgeMint?.equals(bridge.mint)).toBe(true);
+    const bridgeRepay = marginfiIxArgs<RepayArgs>(
+      result.transactions[result.actionTxIndex] as VersionedTransaction,
+      "lendingAccountRepay"
+    );
+    expect(bridgeRepay.repayAll).toBeFalsy();
+    expect(bridgeRepay.amount.toString()).toBe("69800000");
   });
 });

@@ -10,7 +10,9 @@ import {
 import { LoopFlashloanDescriptor, MakeLoopTxParams, SwapQuoteResult } from "../types";
 import {
   computeFlashloanSwapConstraints,
+  computeQuantityUi,
   compileFlashloanPrecheck,
+  getBalance,
   patchDepositAmount,
   isDepositIx,
   BridgeOpts,
@@ -48,7 +50,7 @@ import {
   makeWrapSolIxs,
   makePreludeTxs,
 } from "~/services/transaction";
-import { uiToNative } from "~/utils";
+import { nativeToUi, uiToNative } from "~/utils";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
@@ -679,6 +681,14 @@ async function tryBridgedLoop(
         },
       });
       if (!firstLeg.quoteResponse) return null;
+      // The bridge the first leg borrowed: its swap input
+      const bridgeBorrowedUi = nativeToUi(firstLeg.quoteResponse.inAmount, bridgeBank.mintDecimals);
+      // Bridge debt the account already owed counts toward the total, so the second leg can't
+      // repay all of it too
+      const owedBridge = getBalance(
+        bridgeBank.address,
+        params.marginfiAccount.balances
+      ).liabilityShares.gt(0);
 
       const result = await composeBridgedSwap({
         firstLeg,
@@ -689,8 +699,13 @@ async function tryBridgedLoop(
             ...sharedBridgeLegContext(params),
             marginfiAccount: projectedAccount,
             repayOpts: {
-              totalPositionAmount: bridgeBorrowUi,
-              repayAmount: bridgeBorrowUi,
+              totalPositionAmount: owedBridge
+                ? computeQuantityUi(
+                    getBalance(bridgeBank.address, projectedAccount.balances),
+                    bridgeBank
+                  ).liabilities.toNumber()
+                : bridgeBorrowedUi,
+              repayAmount: bridgeBorrowedUi,
               repayBank: bridgeBank,
               tokenProgram: bridgeTokenProgram,
               marketPrice: bridgeBankPrice,

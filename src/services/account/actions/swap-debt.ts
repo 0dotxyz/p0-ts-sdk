@@ -9,8 +9,10 @@ import {
 import { MakeSwapDebtTxParams, SwapQuoteResult } from "../types";
 import {
   computeFlashloanSwapConstraints,
+  computeQuantityUi,
   computeSwapRepay,
   compileFlashloanPrecheck,
+  getBalance,
   BridgeOpts,
   BridgedTxResult,
   resolveTokenProgramForMint,
@@ -466,6 +468,12 @@ async function tryBridgedDebtSwap(
       // partial-leftover deposit conflict).
       const bridgeBorrowedUi = nativeToUi(firstLeg.quoteResponse.inAmount, bridgeBank.mintDecimals);
       if (bridgeBorrowedUi <= 0) return null;
+      // Bridge debt the account already owed counts toward the total, so the second leg can't
+      // repay all of it too
+      const owedBridge = getBalance(
+        bridgeBank.address,
+        params.marginfiAccount.balances
+      ).liabilityShares.gt(0);
 
       const result = await composeBridgedSwap({
         firstLeg,
@@ -474,7 +482,12 @@ async function tryBridgedDebtSwap(
             ...sharedBridgeLegContext(params),
             marginfiAccount: projectedAccount,
             repayOpts: {
-              totalPositionAmount: bridgeBorrowedUi,
+              totalPositionAmount: owedBridge
+                ? computeQuantityUi(
+                    getBalance(bridgeBank.address, projectedAccount.balances),
+                    bridgeBank
+                  ).liabilities.toNumber()
+                : bridgeBorrowedUi,
               repayAmount: bridgeBorrowedUi,
               repayBank: bridgeBank,
               tokenProgram: bridgeTokenProgram,
