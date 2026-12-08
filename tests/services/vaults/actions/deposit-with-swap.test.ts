@@ -86,6 +86,17 @@ describe("makeVaultDepositWithSwapTx", () => {
     expect(destinationAmount).toBe(2);
   });
 
+  it("has the engine fit the route with its setup, net of the wSOL ATA the wrap creates", async () => {
+    const runner = swapRunner(2_000_000n);
+    await depositWithSwap(WSOL_MINT, runner);
+    await depositWithSwap(addr(), runner);
+
+    expect(runner.mock.calls.map(([request]) => request.footprint?.inlineSetup)).toEqual([
+      { coveredAtaMints: [WSOL_MINT] },
+      { coveredAtaMints: [] },
+    ]);
+  });
+
   it("wraps native SOL before swapping it", async () => {
     const { transaction } = await depositWithSwap(WSOL_MINT, swapRunner(2_000_000n));
 

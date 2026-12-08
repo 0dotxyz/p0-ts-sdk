@@ -82,6 +82,23 @@ describe("swap engine request serialization", () => {
     expect(back.providers[0].apiConfig?.apiKey).toBe("server-key");
   });
 
+  it("carries a footprint's inline setup across the wire, for an engine run server-side", () => {
+    const mint = addr();
+    const inlineReq: SwapEngineRequest = {
+      ...req,
+      footprint: req.footprint && { ...req.footprint, inlineSetup: { coveredAtaMints: [mint] } },
+    };
+
+    const s = serializeSwapEngineRequest(inlineReq);
+    const back = deserializeSwapEngineRequest(JSON.parse(JSON.stringify(s)), { rpc: dummyRpc });
+
+    expect(back.footprint?.inlineSetup).toEqual({ coveredAtaMints: [mint] });
+    expect(
+      deserializeSwapEngineRequest(serializeSwapEngineRequest(req), { rpc: dummyRpc }).footprint
+        ?.inlineSetup
+    ).toBeUndefined();
+  });
+
   it("round-trips a version 1 footprint as version 1 without lookup tables", () => {
     const v1Req: SwapEngineRequest = {
       ...req,

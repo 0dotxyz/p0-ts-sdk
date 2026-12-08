@@ -38,6 +38,7 @@ export interface SerializedTxFootprint {
   sizeConstraint: number;
   maxSwapTotalAccounts: number;
   version?: 0 | 1;
+  inlineSetup?: { coveredAtaMints: string[] };
 }
 
 export interface SerializedSwapEngineRequest {
@@ -132,6 +133,7 @@ function serializeFootprint(f: TxFootprint): SerializedTxFootprint {
     sizeConstraint: f.sizeConstraint,
     maxSwapTotalAccounts: f.maxSwapTotalAccounts,
     version: f.txFormat.version,
+    inlineSetup: f.inlineSetup,
   };
 }
 
@@ -178,6 +180,9 @@ function deserializeFootprint(s: SerializedTxFootprint): TxFootprint {
     payer: address(s.payer),
     sizeConstraint: s.sizeConstraint,
     maxSwapTotalAccounts: s.maxSwapTotalAccounts,
+    inlineSetup: s.inlineSetup && {
+      coveredAtaMints: s.inlineSetup.coveredAtaMints.map((mint) => address(mint)),
+    },
   };
 }
 

@@ -1,8 +1,10 @@
 import { address, createNoopSigner, getAddressDecoder, Instruction } from "@solana/kit";
+import { getSetComputeUnitLimitInstruction } from "@solana-program/compute-budget";
 import { getTransferSolInstruction } from "@solana-program/system";
 import {
   findAssociatedTokenPda,
   getCloseAccountInstruction,
+  getCreateAssociatedTokenIdempotentInstruction,
   getSyncNativeInstruction,
   TOKEN_PROGRAM_ADDRESS,
 } from "@solana-program/token";
@@ -240,5 +242,70 @@ describe("runSwapEngine selection", () => {
     const result = await runSwapEngine({ ...makeRequest(), taker: TAKER });
 
     expect(result.swapInstructions).toEqual([transferElsewhere, syncOther, swapIx, closeOther]);
+  });
+});
+
+describe("runSwapEngine with the route's setup inline", () => {
+  beforeEach(() => {
+    store.routes.clear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  const inlineRequest = (): SwapEngineRequest => {
+    const request = makeRequest();
+    return {
+      ...request,
+      taker: TAKER,
+      footprint: request.footprint && {
+        ...request.footprint,
+        inlineSetup: { coveredAtaMints: [WSOL_MINT] },
+      },
+    };
+  };
+  // 90 bytes of setup the flow doesn't do itself
+  const bulkySetupIx: Instruction = {
+    programAddress: SWAP_PROGRAM,
+    accounts: [],
+    data: new Uint8Array(90),
+  };
+
+  it("prefers a smaller route that fits over one that overflows only once its setup counts", async () => {
+    const overflowing = makeRoute(SwapProvider.TITAN, 5000, 20, "fits-without-setup");
+    overflowing.setupInstructions = [bulkySetupIx];
+    store.routes.set(SwapProvider.TITAN, [overflowing]);
+    store.routes.set(SwapProvider.JUPITER, [makeRoute(SwapProvider.JUPITER, 1000, 30, "fits")]);
+
+    expect((await runSwapEngine(inlineRequest())).provider).toBe(SwapProvider.JUPITER);
+    // A flow whose setup runs in a prelude doesn't count it
+    expect((await runSwapEngine(makeRequest())).provider).toBe(SwapProvider.TITAN);
+  });
+
+  it("drops the setup's compute-budget ixs and the ATA creates the flow already does", async () => {
+    const payer = createNoopSigner(TAKER);
+    const createWsolAta = getCreateAssociatedTokenIdempotentInstruction({
+      payer,
+      ata: TAKER_WSOL_ATA,
+      owner: TAKER,
+      mint: WSOL_MINT,
+    });
+    const createOutputAta = getCreateAssociatedTokenIdempotentInstruction({
+      payer,
+      ata: OTHER_ATA,
+      owner: TAKER,
+      mint: SWAP_PROGRAM,
+    });
+    const route = makeRoute(SwapProvider.JUPITER, 1000, 10, "jup");
+    route.setupInstructions = [
+      getSetComputeUnitLimitInstruction({ units: 1_400_000 }),
+      createWsolAta,
+      createOutputAta,
+    ];
+    store.routes.set(SwapProvider.JUPITER, [route]);
+    store.routes.set(SwapProvider.TITAN, []);
+
+    const result = await runSwapEngine(inlineRequest());
+
+    expect(result.setupInstructions).toEqual([createOutputAta]);
   });
 });

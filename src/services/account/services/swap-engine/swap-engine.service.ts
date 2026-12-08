@@ -19,6 +19,7 @@ import { MAX_ACCOUNT_LOCKS, WSOL_MINT } from "~/constants";
 import { TransactionBuildingError } from "~/errors";
 import { SwapApiConfig } from "~/services/account/types";
 import { compileFlashloanPrecheck } from "~/services/account/utils/flashloan-size.utils";
+import { filterRouteSetupIxs } from "~/services/account/utils/swap.utils";
 import { withLookupTables } from "~/services/transaction";
 
 interface ResolvedAdapter {
@@ -108,16 +109,21 @@ export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineR
         ix.data?.[0] === TokenInstruction.CloseAccount) &&
       ix.accounts?.[0]?.address === wsolAta);
 
-  const candidates = routes.map((route) =>
-    annotateFit(
+  const inlineSetup = req.footprint?.inlineSetup;
+  const candidates = routes.map((route) => {
+    const setupInstructions = route.setupInstructions.filter((ix) => !isProviderSolWrapIx(ix));
+    return annotateFit(
       {
         ...route,
         swapInstructions: route.swapInstructions.filter((ix) => !isProviderSolWrapIx(ix)),
-        setupInstructions: route.setupInstructions.filter((ix) => !isProviderSolWrapIx(ix)),
+        // Prelude flows filter their setup when building the prelude
+        setupInstructions: inlineSetup
+          ? filterRouteSetupIxs(setupInstructions, inlineSetup.coveredAtaMints)
+          : setupInstructions,
       },
       req
-    )
-  );
+    );
+  });
   // A route must both fit the budget AND actually yield output — providers can
   // occasionally return a degenerate route (instructions present, outAmount 0);
   // selecting one would patch the deposit to ~0 and produce a broken tx.
@@ -167,7 +173,11 @@ export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineR
 function annotateFit(route: ProviderSwapRoute, req: SwapEngineRequest): SwapCandidate {
   const { footprint } = req;
   if (!footprint) throw new Error("runSwapEngine requires a footprint");
-  const allIxs = [...footprint.instructions, ...route.swapInstructions];
+  const allIxs = [
+    ...footprint.instructions,
+    ...(footprint.inlineSetup ? route.setupInstructions : []),
+    ...route.swapInstructions,
+  ];
 
   const precheck = compileFlashloanPrecheck({
     allIxs,
