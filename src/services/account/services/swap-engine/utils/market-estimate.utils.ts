@@ -9,7 +9,8 @@
  * tight to avoid minting more new debt than necessary.
  */
 export const DEFAULT_REPAY_ALL_EXTRA_BUFFER_BPS = 50;
-const DEFAULT_SLIPPAGE_BPS = 50;
+/** Swap slippage when the caller sets none: what the engine asks providers for and holds them to. */
+export const DEFAULT_SLIPPAGE_BPS = 50;
 
 export function computeBorrowEstimateForRepay(params: {
   /** Target repay amount in UI units of the repay token. */
