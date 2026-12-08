@@ -12,4 +12,8 @@ Fixes for transactions the program rejected:
 - The swap engine (`runSwapEngine`) rejects a route whose guaranteed minimum output is zero or below the requested slippage (`slippageBps`, 50 bps when unset), instead of trusting each provider's own threshold (Titan's comes from the route's slippage), and picks the route with the highest guaranteed output rather than the highest expected one. When no fitting route honors the slippage it throws `SWAP_QUOTE_FAILED` saying so. `DEFAULT_SLIPPAGE_BPS` is exported.
 - `makeRefreshObligationIx` marks the reserve writable, as klend requires. Transactions built by the SDK already worked, because the same transaction's reserve refresh made the reserve writable.
 
+Also:
+
+- `fetchOracleData` prices isolated banks from `isolatedBanksOpts.staticPricesByBank` when `fetchPrices` is false, as documented; it ignored those prices. Only banks with a static price get an entry, so a call without static prices returns what it did before, and with `fetchPrices: true` isolated banks are still fetched.
+
 `computeQuantityUi` and the max-withdraw helpers still return a staked bank's amount as SOL-equivalent; their docs now say to divide by the bank's multiplier for the LST amount.

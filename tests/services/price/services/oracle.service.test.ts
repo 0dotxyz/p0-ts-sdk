@@ -105,6 +105,29 @@ describe("fetchOracleData", () => {
     expect(priceOf(fetched.bankOraclePriceMap, isolated)).toBe(150);
   });
 
+  it("prices isolated banks it doesn't fetch from their static prices, skipping those without", async () => {
+    const fetch = stubPriceApi(150);
+    const isolated = { oracleSetup: OracleSetup.PythPushOracle, riskTier: RiskTier.Isolated };
+    const withStatic = copyOfSol(isolated);
+    const withoutStatic = copyOfSol(isolated);
+    const staticPricesByBank = { [withStatic.address]: 2.5 };
+
+    const unfetched = await fetchOracleData([withStatic, withoutStatic], {
+      pythOpts,
+      isolatedBanksOpts: { fetchPrices: false, staticPricesByBank },
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    const fetched = await fetchOracleData([withStatic], {
+      pythOpts,
+      isolatedBanksOpts: { fetchPrices: true, staticPricesByBank },
+    });
+
+    expect(priceOf(unfetched.bankOraclePriceMap, withStatic)).toBe(2.5);
+    expect(unfetched.mintOraclePriceMap.has(withStatic.mint)).toBe(true);
+    expect(unfetched.bankOraclePriceMap.has(withoutStatic.address)).toBe(false);
+    expect(priceOf(fetched.bankOraclePriceMap, withStatic)).toBe(150);
+  });
+
   it("stamps the prices it makes up with the current unix time in seconds", async () => {
     const fixed = copyOfSol({ oracleSetup: OracleSetup.Fixed, fixedPrice: new BigNumber(2) });
     const zero = copyOfSol({ oracleKeys: [ZERO_ORACLE_KEY] });
