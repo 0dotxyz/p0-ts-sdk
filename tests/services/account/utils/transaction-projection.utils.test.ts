@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import accountFixtures from "../../../fixtures/mainnet-accounts.json";
 import { addr, key } from "../../../helpers/addresses";
+import { makeAccount, makeBalance, makeBank } from "../../../helpers/factories";
 import { mainnetBankMap, mainnetBanks } from "../../../helpers/mainnet";
 import { makeDebt, makePremiumBank, NOW, usdc, YEAR } from "../../../helpers/premium";
 
@@ -225,6 +226,42 @@ describe("transaction projection", () => {
     );
     expect(projectedSol(withAssetDust, await repay(0n, true))).toBeUndefined();
     expect(projectedSol(account.balances, await repay(10n ** 18n, null))?.active).toBe(true);
+  });
+
+  it("takes a staked bank's deposit and withdraw amounts in LST, not through its SOL multiplier", async () => {
+    const staked = makeBank({ mintDecimals: 9, config: { assetTag: AssetTag.STAKED } });
+    const stakedAccount = makeAccount([makeBalance(staked, "asset", 100e9)]);
+    const accounts = {
+      ...tokenAccounts,
+      group: stakedAccount.group,
+      marginfiAccount: stakedAccount.address,
+      authority: createNoopSigner(stakedAccount.authority),
+      bank: staked.address,
+    };
+    const projectedShares = (ix: Instruction) =>
+      computeProjectedActiveBalancesNoCpi({
+        account: stakedAccount,
+        instructions: [ix],
+        programAddress,
+        banksMap: new Map([[staked.address, staked]]),
+        assetShareValueMultiplierByBank: new Map([[staked.address, new BigNumber(1.15)]]),
+      })
+        .projectedBalances.find((balance) => balance.bankPk === staked.address)
+        ?.assetShares.toNumber();
+
+    const deposit = await instructions.makeDepositIx(programAddress, {
+      ...accounts,
+      signerTokenAccount: key(5),
+      amount: 100_000_000_000n,
+      depositUpToLimit: null,
+    });
+    const withdraw = await instructions.makeWithdrawIx(
+      programAddress,
+      { ...accounts, destinationTokenAccount: key(5), amount: 90_000_000_000n, withdrawAll: null },
+      []
+    );
+    expect(projectedShares(deposit)).toBe(200e9);
+    expect(projectedShares(withdraw)).toBe(10e9);
   });
 });
 
