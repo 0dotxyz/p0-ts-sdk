@@ -52,6 +52,7 @@ import {
   getTxSize,
   makePreludeTxs,
   makeTransactionMessage,
+  makeUnwrapSolIx,
   makeWrapSolIxs,
   selectLutsForBanks,
   SolanaTransaction,
@@ -135,7 +136,8 @@ export async function makeRepayIx({
 
 /**
  * Builds a repay transaction around {@link makeRepayIx}. The authority pays and signs;
- * `latestBlockhash` is fetched when omitted.
+ * `latestBlockhash` is fetched when omitted. A repay-all that wraps SOL then closes the wSOL
+ * account, returning the SOL wrapped over the debt along with any wSOL it already held.
  * @throws TransactionBuildingError (ORDER_CLOSES_DONT_FIT) if `ordersToClose` don't fit next to
  * the action
  */
@@ -143,6 +145,9 @@ export async function makeRepayTx(params: MakeRepayTxParams): Promise<SolanaTran
   const { rpc, txFormat, latestBlockhash, ...repayIxParams } = params;
 
   const repayIxs = await makeRepayIx(repayIxParams);
+  if (params.repayAll && params.bank.mint === WSOL_MINT && (params.opts?.wrapSol ?? true)) {
+    repayIxs.push(await makeUnwrapSolIx(params.authority));
+  }
   const actionIxs = await prependOrderCloses({
     ...params,
     actionIxs: repayIxs,

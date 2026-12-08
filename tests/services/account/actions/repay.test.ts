@@ -197,6 +197,33 @@ describe("makeRepayTx", () => {
     expect(hasPulse(await repayTx(borrower, usdc, { amount: 100, repayAll: true }))).toBe(false);
   });
 
+  it("closes the wSOL account after a SOL repay-all it wraps for, returning the surplus", async () => {
+    const solDebt = makeAccount([makeBalance(mainnetBanks.sol, "liability", 1e9)]);
+    const closesWsol = async (opts: { repayAll: boolean; wrapSol?: boolean }) => {
+      const tx = await makeRepayTx({
+        programAddress,
+        bank: mainnetBanks.sol,
+        tokenProgram,
+        amount: 1.23,
+        marginfiAccount: solDebt,
+        authority: createNoopSigner(solDebt.authority),
+        repayAll: opts.repayAll,
+        opts: { wrapSol: opts.wrapSol },
+        rpc,
+        txFormat: noLuts,
+        latestBlockhash: LATEST_BLOCKHASH,
+        bankMap: new Map([[mainnetBanks.sol.address, mainnetBanks.sol]]),
+        bankMetadataMap: {},
+      });
+      const last = lastIx(tx);
+      return last.programAddress === tokenProgram && last.data?.[0] === 9; // CloseAccount
+    };
+
+    expect(await closesWsol({ repayAll: true })).toBe(true);
+    expect(await closesWsol({ repayAll: false })).toBe(false);
+    expect(await closesWsol({ repayAll: true, wrapSol: false })).toBe(false);
+  });
+
   it("drops the pulse instead of throwing when a held bank has no venue state", async () => {
     const kaminoCollateral = makeAccount([asset(kamino), debt(usdc)]);
     const tx = await repayTx(kaminoCollateral, usdc, { amount: 100, repayAll: false });
