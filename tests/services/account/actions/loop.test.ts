@@ -8,14 +8,17 @@ import {
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
 } from "@solana-program/token";
+import { BigNumber } from "bignumber.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { key } from "../../../helpers/addresses";
+import { findMarginfiIxs } from "../../../helpers/ix";
 import { mainnetAccount, mainnetBankMap, mainnetBanks } from "../../../helpers/mainnet";
 import { stubRpcFetch, stubbedRpc } from "../../../helpers/rpc";
 
+import { TransactionBuildingError } from "~/errors";
 import { MarginfiInstruction, parseMarginfiIx } from "~/instructions";
-import { makeLoopTx } from "~/services/account/actions/loop";
+import { makeBridgedLoopTx, makeLoopTx } from "~/services/account/actions/loop";
 import type { SwapEngineRequest } from "~/services/account/services/swap-engine";
 import { SwapProvider } from "~/services/account/types";
 import { TransactionFormat, TransactionType } from "~/services/transaction";
@@ -304,5 +307,81 @@ describe("makeLoopTx", () => {
     expect(v0.requests[0].footprint?.txFormat).toEqual({ version: 0, luts: {} });
     expect(v1.requests).toHaveLength(1);
     expect(v1.requests[0].footprint?.txFormat).toEqual({ version: 1 });
+  });
+});
+
+describe("makeBridgedLoopTx", () => {
+  beforeEach(stubRpcFetch);
+
+  it("repays only the guaranteed output of a bridge the account already owed a little of", async () => {
+    // Loops the default bank borrowing a 6-decimal copy of SOL at $1, bridged through SOL, which
+    // the account already owes 0.0001 of
+    const borrowBank = { ...mainnetBanks.sol, address: key(7), mint: key(8), mintDecimals: 6 };
+    const balances = marginfiAccount.balances.map((balance) =>
+      balance.bankPk === mainnetBanks.sol.address
+        ? {
+            ...balance,
+            liabilityShares: new BigNumber(100_000).div(mainnetBanks.sol.liabilityShareValue),
+          }
+        : balance
+    );
+    const price = (value: number) => ({ priceRealtime: { price: new BigNumber(value) } });
+    const quote = (inAmount: string, outAmount: string, otherAmountThreshold = outAmount) => ({
+      swapInstructions: [{ programAddress: swapProgram, accounts: [], data: new Uint8Array([1]) }],
+      setupInstructions: [],
+      swapLuts: {},
+      quoteResponse: { inAmount, outAmount, otherAmountThreshold, slippageBps: 50 },
+      outputAmountNative: BigInt(otherAmountThreshold),
+      provider: SwapProvider.JUPITER,
+    });
+
+    const result = await makeBridgedLoopTx({
+      programAddress,
+      marginfiAccount: { ...marginfiAccount, balances },
+      authority,
+      rpc: stubbedRpc,
+      bankMap: new Map([...bankMap, [borrowBank.address, borrowBank]]),
+      bankMetadataMap: {},
+      assetShareValueMultiplierByBank: new Map(),
+      depositOpts: {
+        depositBank: mainnetBanks.default,
+        tokenProgram,
+        inputDepositAmount: 0,
+        loopMode: "DEPOSIT",
+        marketPrice: 190,
+      },
+      borrowOpts: { borrowBank, tokenProgram, borrowAmount: 10.5, marketPrice: 1 },
+      swapOpts: {},
+      txFormat: { version: 0, luts: {} },
+      bridgeOpts: {
+        bridgeCandidateMints: [mainnetBanks.sol.mint],
+        tokenProgramByMint: new Map([[mainnetBanks.sol.mint, tokenProgram]]),
+      },
+      oraclePrices: new Map([
+        [mainnetBanks.default.address, price(190)],
+        [mainnetBanks.sol.address, price(150)],
+        [borrowBank.address, price(1)],
+      ]) as never,
+      swapEngineRunner: async (request: SwapEngineRequest) => {
+        if (request.inputMint === borrowBank.mint && request.outputMint !== mainnetBanks.sol.mint) {
+          throw TransactionBuildingError.swapQuoteFailed("test", "", "", "no route");
+        }
+        // Open leg: 0.07 SOL into the deposit. Close leg at market with 50 bps slippage on a
+        // borrow carrying 50 bps: expected 0.07035 SOL, over the 0.0701 SOL owed, but the leg
+        // asks for the 0.07 SOL bridged and guarantees 0.07 × (1 − 0.005²)
+        return request.inputMint === mainnetBanks.sol.mint
+          ? quote("70000000", "55000000")
+          : quote("10552500", "70350000", "69998250");
+      },
+    });
+
+    expect(result.bridgeMint).toBe(mainnetBanks.sol.mint);
+    const [solRepay] = findMarginfiIxs(
+      MarginfiInstruction.LendingAccountRepay,
+      ...result.transactions
+    ).filter((ix) => ix.accounts.bank.address === mainnetBanks.sol.address);
+    expect(unwrapOption(solRepay.data.repayAll)).toBe(false);
+    // Leaves the 0.0001 SOL owed before plus 1_750 lamports (slippage² × the bridge) of the bridge
+    expect(solRepay.data.amount).toBe(69_998_250n);
   });
 });

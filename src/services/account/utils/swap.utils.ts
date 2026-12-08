@@ -1,8 +1,15 @@
 import type { Address, AddressesByLookupTableAddress, Instruction } from "@solana/kit";
 import { COMPUTE_BUDGET_PROGRAM_ADDRESS } from "@solana-program/compute-budget";
 import { ASSOCIATED_TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
+import { BigNumber } from "bignumber.js";
 
 import { SwapOpts, SwapQuoteResult } from "../types";
+
+import { computeClosePositionTokenAmount } from "./balance.utils";
+
+import { EMPTY_BALANCE_THRESHOLD } from "~/constants";
+import { BankType } from "~/services/bank";
+import { nativeToUi, uiToNative, uiToNativeBigNumber } from "~/utils";
 
 /** The canonical shape a resolved pinned route yields — mirrors an engine-selected route. */
 export interface ResolvedPinnedSwapRoute {
@@ -78,4 +85,41 @@ export function filterRouteSetupIxs(setupIxs: Instruction[], mints: Address[]): 
     const mint = ix.accounts?.[3]?.address;
     return !(mint && mints.includes(mint));
   });
+}
+
+/**
+ * How a flash-loan swap into `bank`'s mint repays its debt of `totalPositionAmount` (UI units):
+ * all of it when the caller asked for the whole position and the route's expected output covers
+ * the debt rounded up to whole native units; otherwise the route's guaranteed output, capped to
+ * leave at least one liability share, the least a partial repay may leave.
+ *
+ * Repay-all keys on the expected output on purpose: callers pad the swap input by the slippage,
+ * so the guaranteed output sits just under the debt and would leave dust. A route landing between
+ * the two takes the gap from the wallet, or the repay reverts.
+ * @returns `repayAll`, and the `amount` to repay in UI units
+ */
+export function computeSwapRepay(params: {
+  bank: BankType;
+  totalPositionAmount: number;
+  quote: Pick<SwapQuoteResult, "outAmount" | "otherAmountThreshold">;
+  wholePositionRequested: boolean;
+}): { repayAll: boolean; amount: number } {
+  const { bank, totalPositionAmount, quote, wholePositionRequested } = params;
+  const debt = computeClosePositionTokenAmount(
+    { amount: totalPositionAmount, isLending: false },
+    bank.mintDecimals
+  );
+  if (wholePositionRequested && BigInt(quote.outAmount) >= uiToNative(debt, bank.mintDecimals)) {
+    return { repayAll: true, amount: totalPositionAmount };
+  }
+  const leavingOneShare = uiToNativeBigNumber(totalPositionAmount, bank.mintDecimals)
+    .minus(bank.liabilityShareValue.times(EMPTY_BALANCE_THRESHOLD))
+    .integerValue(BigNumber.ROUND_FLOOR);
+  return {
+    repayAll: false,
+    amount: nativeToUi(
+      BigNumber.min(quote.otherAmountThreshold, leavingOneShare),
+      bank.mintDecimals
+    ),
+  };
 }
