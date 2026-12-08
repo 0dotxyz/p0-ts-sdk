@@ -5,6 +5,7 @@ import {
   TOKEN_PROGRAM_ADDRESS,
   TokenInstruction,
 } from "@solana-program/token";
+import { BigNumber } from "bignumber.js";
 
 import { getSwapAdapter } from "./adapters";
 import {
@@ -14,6 +15,7 @@ import {
   SwapEngineRequest,
   SwapEngineResult,
 } from "./types";
+import { DEFAULT_SLIPPAGE_BPS } from "./utils/market-estimate.utils";
 
 import { MAX_ACCOUNT_LOCKS, WSOL_MINT } from "~/constants";
 import { TransactionBuildingError } from "~/errors";
@@ -44,8 +46,9 @@ function resolveAdapters(
 
 /**
  * Multi-provider swap engine. Fans out to every configured provider in parallel,
- * keeps only routes that fit the remaining flashloan budget, and returns the one
- * with the highest expected output (ExactIn). The returned shape matches the
+ * keeps only routes that fit the remaining flashloan budget and guarantee their
+ * output within the requested slippage (`slippageBps`, 50 when unset), and returns
+ * the one with the highest guaranteed minimum output (ExactIn). The returned shape matches the
  * flashloan finalize seam so callers splice + patch + wrap unchanged.
  */
 export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineResult> {
@@ -139,20 +142,49 @@ export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineR
     );
   }
 
-  // Highest expected output wins (ExactIn, same output token across providers).
-  const winner = fitting.reduce((best, c) => (c.outAmountNative > best.outAmountNative ? c : best));
+  // Each provider sets its own threshold (Titan from the route's slippage), so hold every route to
+  // the requested slippage, less a native unit for a provider rounding the same bound differently
+  const slippageBps = req.slippageBps ?? DEFAULT_SLIPPAGE_BPS;
+  const honorsSlippage = (c: SwapCandidate) => {
+    const bound = new BigNumber(c.outAmountNative.toString())
+      .times(new BigNumber(10_000).minus(slippageBps))
+      .div(10_000)
+      .integerValue(BigNumber.ROUND_FLOOR);
+    return (
+      c.otherAmountThresholdNative > 0n &&
+      c.otherAmountThresholdNative >= BigInt(bound.toFixed()) - 1n
+    );
+  };
+  const guaranteed = fitting.filter(honorsSlippage);
+
+  if (guaranteed.length === 0) {
+    throw TransactionBuildingError.swapQuoteFailed(
+      req.providers[0]?.provider ?? "Swap",
+      req.inputMint,
+      req.outputMint,
+      `no fitting route guarantees its output within the requested ${slippageBps} bps slippage`
+    );
+  }
+
+  // Highest guaranteed output wins: it's what the flows patch downstream amounts with
+  const winner = guaranteed.reduce((best, c) =>
+    c.otherAmountThresholdNative > best.otherAmountThresholdNative ? c : best
+  );
 
   console.log("[swap-engine] selected", {
     provider: winner.provider,
     label: winner.label,
     outAmount: winner.outAmountNative.toString(),
+    minOut: winner.otherAmountThresholdNative.toString(),
     fullTxSize: winner.fullTxSize,
     totalAccounts: winner.totalAccounts,
     candidates: candidates.map((c) => ({
       provider: c.provider,
       label: c.label,
       out: c.outAmountNative.toString(),
+      minOut: c.otherAmountThresholdNative.toString(),
       fits: c.fits,
+      honorsSlippage: honorsSlippage(c),
       size: c.fullTxSize,
     })),
   });

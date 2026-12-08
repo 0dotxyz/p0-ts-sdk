@@ -9,7 +9,8 @@
  * tight to avoid minting more new debt than necessary.
  */
 export const DEFAULT_REPAY_ALL_EXTRA_BUFFER_BPS = 50;
-const DEFAULT_SLIPPAGE_BPS = 50;
+/** The slippage (bps) a swap gets when its request leaves it unset, as Jupiter defaults to. */
+export const DEFAULT_SLIPPAGE_BPS = 50;
 
 export function computeBorrowEstimateForRepay(params: {
   /** Target repay amount in UI units of the repay token. */

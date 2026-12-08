@@ -105,6 +105,7 @@ const swapIx: Instruction = {
   data: new Uint8Array([1, 2]),
 };
 
+// `makeRoute`'s guaranteed outputs sit 1% under the expected ones
 function makeRequest(): SwapEngineRequest {
   return {
     inputMint: DEFAULT,
@@ -112,6 +113,7 @@ function makeRequest(): SwapEngineRequest {
     amountNative: 1000,
     inputDecimals: 6,
     outputDecimals: 6,
+    slippageBps: 100,
     taker: DEFAULT,
     destinationTokenAccount: DEFAULT,
     rpc: {} as SwapEngineRequest["rpc"],
@@ -242,6 +244,86 @@ describe("runSwapEngine selection", () => {
     const result = await runSwapEngine({ ...makeRequest(), taker: TAKER });
 
     expect(result.swapInstructions).toEqual([transferElsewhere, syncOther, swapIx, closeOther]);
+  });
+});
+
+describe("runSwapEngine slippage", () => {
+  beforeEach(() => {
+    store.routes.clear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  const withThreshold = (route: ProviderSwapRoute, threshold: bigint): ProviderSwapRoute => ({
+    ...route,
+    otherAmountThresholdNative: threshold,
+    quoteResult: { ...route.quoteResult, otherAmountThreshold: threshold.toString() },
+  });
+
+  it("rejects a route that guarantees no output", async () => {
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 5000, 20, "titan"), 0n),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [makeRoute(SwapProvider.JUPITER, 1000, 20, "jup")]);
+
+    expect((await runSwapEngine(makeRequest())).provider).toBe(SwapProvider.JUPITER);
+  });
+
+  it("rejects a route quoted at a looser slippage than requested", async () => {
+    // 300 bps under its expected output against the 50 requested
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 2000, 20, "titan"), 1940n),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [
+      withThreshold(makeRoute(SwapProvider.JUPITER, 1500, 20, "jup"), 1492n),
+    ]);
+
+    const result = await runSwapEngine({ ...makeRequest(), slippageBps: 50 });
+
+    expect(result.provider).toBe(SwapProvider.JUPITER);
+    expect(result.outputAmountNative).toBe(1492n);
+  });
+
+  it("ranks routes by guaranteed output, not expected output", async () => {
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 2010, 20, "titan"), 1990n),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [
+      withThreshold(makeRoute(SwapProvider.JUPITER, 2000, 20, "jup"), 1995n),
+    ]);
+
+    expect((await runSwapEngine(makeRequest())).provider).toBe(SwapProvider.JUPITER);
+  });
+
+  it("accepts a guaranteed output floored from exactly the requested slippage", async () => {
+    const route = (slippageBps: number) =>
+      withThreshold(
+        makeRoute(SwapProvider.JUPITER, 1_000_000_007, 20, "jup"),
+        BigInt(Math.floor((1_000_000_007 * (10_000 - slippageBps)) / 10_000))
+      );
+    store.routes.set(SwapProvider.TITAN, []);
+
+    store.routes.set(SwapProvider.JUPITER, [route(0.5)]);
+    expect((await runSwapEngine({ ...makeRequest(), slippageBps: 0.5 })).outputAmountNative).toBe(
+      999_950_006n
+    );
+    // Unset, the requested slippage is the 50 bps the flows default to
+    store.routes.set(SwapProvider.JUPITER, [route(50)]);
+    expect(
+      (await runSwapEngine({ ...makeRequest(), slippageBps: undefined })).outputAmountNative
+    ).toBe(995_000_006n);
+  });
+
+  it("throws a quote failure naming slippage when no fitting route honors it", async () => {
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 2000, 20, "titan"), 1940n),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, []);
+
+    await expect(runSwapEngine({ ...makeRequest(), slippageBps: 50 })).rejects.toMatchObject({
+      code: TransactionBuildingErrorCode.SWAP_QUOTE_FAILED,
+      details: { reason: expect.stringContaining("slippage") },
+    });
   });
 });
 
