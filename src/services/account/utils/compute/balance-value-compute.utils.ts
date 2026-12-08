@@ -249,6 +249,9 @@ export function computeQuantity(
  * The `assetShareValueMultiplier` converts cToken amounts to underlying token amounts.
  * This is crucial because oracle prices are denominated in the underlying token, not the cToken.
  *
+ * **For staked banks:** the multiplier is SOL per LST, so the assets are SOL-equivalent. Divide
+ * by the multiplier to get the LST amount that withdraw and deposit instructions take.
+ *
  * @param balance - The balance to compute quantities for
  * @param bank - The bank containing the balance
  * @param assetShareValueMultiplier - Exchange rate for cToken → underlying conversion (Kamino, Drift)

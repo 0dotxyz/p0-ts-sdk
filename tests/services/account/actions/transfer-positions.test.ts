@@ -116,6 +116,25 @@ describe("classifyAndValidate (costly position limit)", () => {
       classifyAndValidate({ ...params, bankAddresses: [staked[0].address] })
     ).not.toThrow();
   });
+
+  it("sizes staked collateral in LST, the unit its withdraw and deposit legs move", () => {
+    const staked = makeBank(150, AssetTag.STAKED);
+    const params = {
+      program: {} as unknown as MarginfiProgram,
+      connection: {} as never,
+      marginfiAccount: { address: pk(30), authority, group, balances: [balanceIn(staked)] },
+      bankAddresses: [staked.address],
+      bankMap: new Map([[staked.address.toBase58(), staked]]),
+      oraclePrices: new Map(),
+      bankMetadataMap: {} as BankIntegrationMetadataMap,
+      // SOL per LST
+      assetShareValueMultiplierByBank: new Map([[staked.address.toBase58(), new BigNumber(1.15)]]),
+      tokenProgramsByBank: new Map([[staked.address.toBase58(), TOKEN_PROGRAM_ID]]),
+    } as unknown as MakeTransferPositionsTxParams;
+
+    const [position] = classifyAndValidate(params);
+    expect(position?.uiAmount.toNumber()).toBe(1);
+  });
 });
 
 // --------------------------------------------------------------------------------------
