@@ -252,7 +252,10 @@ class MarginfiAccount implements MarginfiAccountType {
     return computeMaxBorrowForBank({ ...params, account: this });
   }
 
-  /** Maximum withdrawal (UI units) from `bankAddress` that keeps the account healthy. */
+  /**
+   * Maximum withdrawal (UI units) from `bankAddress` that keeps the account healthy;
+   * SOL-equivalent for a STAKED bank (divide by its multiplier for the LST amount).
+   */
   computeMaxWithdrawForBank(params: Omit<ComputeMaxWithdrawForBankParams, "account">): BigNumber {
     return computeMaxWithdrawForBank({ ...params, account: this });
   }
