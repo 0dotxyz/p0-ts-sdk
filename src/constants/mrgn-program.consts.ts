@@ -15,6 +15,11 @@ export const PREMIUM_ACTIVE_FLAG: number = 1 << 13;
 export const KAMINO_MARKET_EMERGENCY_FLAG: number = 1 << 14;
 /** Max integration (Kamino, Drift, Solend, JupLend) + staked positions one account can open (0.1.12) */
 export const MAX_COSTLY_POSITIONS = 4;
+/**
+ * The program's `EMPTY_BALANCE_THRESHOLD`: `Balance::get_side` ignores shares below 1, and a
+ * partial repay may not leave a liability under it (IllegalBalanceState).
+ */
+export const EMPTY_BALANCE_THRESHOLD = 1;
 
 // Program keys
 export const MARGINFI_PROGRAM = new PublicKey("MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA");

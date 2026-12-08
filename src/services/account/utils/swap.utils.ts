@@ -4,6 +4,7 @@ import {
   TransactionInstruction,
   AddressLookupTableAccount,
 } from "@solana/web3.js";
+import { BigNumber } from "bignumber.js";
 import BN from "bn.js";
 
 import {
@@ -16,9 +17,13 @@ import {
 } from "../types";
 
 import { getJupiterSwapIxsForFlashloan, toJupiterConfig } from "./jupiter.utils";
+import { computeClosePositionTokenAmount } from "./misc.utils";
 import { getTitanSwapIxsForFlashloan, getTitanExactOutEstimate } from "./titan.utils";
 
+import { EMPTY_BALANCE_THRESHOLD } from "~/constants";
 import { TransactionBuildingError } from "~/errors";
+import { BankType } from "~/services/bank";
+import { nativeToUi, uiToNative, uiToNativeBigNumber } from "~/utils";
 import { createJupiterClient, type QuoteResponse } from "~/vendor/jupiter";
 
 /** The canonical shape a resolved pinned route yields — mirrors an engine-selected route. */
@@ -80,6 +85,46 @@ export function resolvePinnedSwapRoute(
     swapLuts: swapIxs.lookupTables,
     quoteResponse,
     outputAmountNative: minOut,
+  };
+}
+
+/**
+ * How a flash-loan swap into `bank`'s mint repays its debt of `totalPositionAmount` (UI units):
+ * all of it when the caller asked for the whole position and the route's expected output covers
+ * the debt rounded up to whole native units; otherwise the route's guaranteed output, capped to
+ * leave at least one liability share, the least a partial repay may leave.
+ *
+ * Repay-all keys on the expected output on purpose: callers pad the swap input by the slippage,
+ * so the guaranteed output sits just under the debt and would leave dust. A route landing between
+ * the two takes the gap from the wallet, or the repay reverts.
+ * @returns `repayAll`, and the `amount` to repay in UI units
+ */
+export function computeSwapRepay(params: {
+  bank: BankType;
+  totalPositionAmount: number;
+  quote: Pick<SwapQuoteResult, "outAmount" | "otherAmountThreshold">;
+  wholePositionRequested: boolean;
+}): { repayAll: boolean; amount: number } {
+  const { bank, totalPositionAmount, quote, wholePositionRequested } = params;
+  const debt = computeClosePositionTokenAmount(
+    { amount: totalPositionAmount, isLending: false },
+    bank.mintDecimals
+  );
+  if (
+    wholePositionRequested &&
+    BigInt(quote.outAmount) >= BigInt(uiToNative(debt, bank.mintDecimals).toString())
+  ) {
+    return { repayAll: true, amount: totalPositionAmount };
+  }
+  const leavingOneShare = uiToNativeBigNumber(totalPositionAmount, bank.mintDecimals)
+    .minus(bank.liabilityShareValue.times(EMPTY_BALANCE_THRESHOLD))
+    .integerValue(BigNumber.ROUND_FLOOR);
+  return {
+    repayAll: false,
+    amount: nativeToUi(
+      BigNumber.min(quote.otherAmountThreshold, leavingOneShare),
+      bank.mintDecimals
+    ),
   };
 }
 

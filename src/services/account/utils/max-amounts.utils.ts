@@ -397,7 +397,8 @@ export interface ComputeMaxWithdrawForBankParams {
  * preventing withdrawals that would leave the account close to liquidation.
  *
  * @param params - Configuration object for max withdraw computation
- * @returns Maximum amount that can be withdrawn (in UI units)
+ * @returns Maximum amount that can be withdrawn (in UI units). For a staked bank it's
+ * SOL-equivalent: divide by the bank's multiplier to get the LST amount to withdraw.
  *
  * @example
  * ```typescript
@@ -627,7 +628,8 @@ export interface ComputeMaxDepositForBankParams {
  * and, optionally, the caller's wallet balance.
  *
  * @param params - Configuration object for max deposit computation
- * @returns Maximum amount that can be deposited (in UI units)
+ * @returns Maximum amount that can be deposited (in UI units). For a staked bank the deposit cap is
+ * SOL-equivalent: divide by the bank's multiplier to get the LST amount to deposit.
  *
  * @example
  * ```typescript

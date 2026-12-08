@@ -608,7 +608,10 @@ export interface MakeRepayWithCollatTxParams extends OrderChangesParams {
     tokenProgram: PublicKey;
     // Amount of the total position use to determine max repay amount
     totalPositionAmount: number;
-    // if repayAmount is provided, it will be used instead of jupiter swap output
+    /**
+     * @deprecated Ignored: the repay is sized from the withdrawal, or its swap output when the
+     * mints differ. Kept so existing callers still compile.
+     */
     repayAmount?: number;
   };
   swapOpts: SwapOpts;

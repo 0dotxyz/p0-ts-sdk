@@ -108,6 +108,25 @@ describe("swap engine request serialization", () => {
     // server supplies connection + apiConfig
     expect(back.providers[0].apiConfig?.apiKey).toBe("server-key");
   });
+
+  it("carries the inline-setup opt-in, so a server runner filters and fit-checks the setup too", () => {
+    const owned = Keypair.generate().publicKey;
+    const s = serializeSwapEngineRequest({
+      ...req,
+      footprint: req.footprint && { ...req.footprint, inlineSetup: { ownedAtaMints: [owned] } },
+    });
+    const back = deserializeSwapEngineRequest(JSON.parse(JSON.stringify(s)), {
+      connection: dummyConnection,
+    });
+
+    expect(back.footprint?.inlineSetup?.ownedAtaMints.map((m) => m.toBase58())).toEqual([
+      owned.toBase58(),
+    ]);
+    expect(
+      deserializeSwapEngineRequest(serializeSwapEngineRequest(req), { connection: dummyConnection })
+        .footprint?.inlineSetup
+    ).toBeUndefined();
+  });
 });
 
 describe("swap engine result serialization", () => {

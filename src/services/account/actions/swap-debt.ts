@@ -9,7 +9,10 @@ import {
 import { MakeSwapDebtTxParams, SwapQuoteResult } from "../types";
 import {
   computeFlashloanSwapConstraints,
+  computeQuantityUi,
+  computeSwapRepay,
   compileFlashloanPrecheck,
+  getBalance,
   BridgeOpts,
   BridgedTxResult,
   resolveTokenProgramForMint,
@@ -187,6 +190,7 @@ async function buildSwapDebtFlashloanTx({
   // Use repayAmount if provided, otherwise use totalPositionAmount (full swap)
   // Clamp to totalPositionAmount to prevent repaying more than owed
   const actualRepayAmount = Math.min(repayAmount ?? totalPositionAmount, totalPositionAmount);
+  const wholePositionRequested = actualRepayAmount >= totalPositionAmount;
 
   const cuRequestIxs = [
     ComputeBudgetProgram.setComputeUnitLimit({ units: 1_200_000 }),
@@ -208,7 +212,7 @@ async function buildSwapDebtFlashloanTx({
     repayMarketPrice: repayOpts.marketPrice,
     borrowMarketPrice: borrowOpts.marketPrice,
     slippageBps: swapOpts.swapConfig?.slippageBps,
-    isRepayAll: actualRepayAmount >= totalPositionAmount,
+    isRepayAll: wholePositionRequested,
   });
 
   const swapConstraints = await computeFlashloanSwapConstraints({
@@ -277,12 +281,12 @@ async function buildSwapDebtFlashloanTx({
       });
 
   const quoteResponse = engineResult.quoteResponse;
-  const outAmount = nativeToUi(quoteResponse.outAmount, repayBank.mintDecimals);
-  const outAmountThreshold = nativeToUi(quoteResponse.otherAmountThreshold, repayBank.mintDecimals);
-
-  // An expected output above the debt repays all of it; otherwise repay the guaranteed minimum
-  const repayAll = outAmount > totalPositionAmount;
-  const amountToRepay = repayAll ? totalPositionAmount : outAmountThreshold;
+  const { repayAll, amount: amountToRepay } = computeSwapRepay({
+    bank: repayBank,
+    totalPositionAmount,
+    quote: quoteResponse,
+    wholePositionRequested,
+  });
 
   // For ExactIn, inAmount is what we borrow
   const borrowAmount = nativeToUi(quoteResponse.inAmount, borrowBank.mintDecimals);
@@ -464,6 +468,12 @@ async function tryBridgedDebtSwap(
       // partial-leftover deposit conflict).
       const bridgeBorrowedUi = nativeToUi(firstLeg.quoteResponse.inAmount, bridgeBank.mintDecimals);
       if (bridgeBorrowedUi <= 0) return null;
+      // Bridge debt the account already owed counts toward the total, so the second leg can't
+      // repay all of it too
+      const owedBridge = getBalance(
+        bridgeBank.address,
+        params.marginfiAccount.balances
+      ).liabilityShares.gt(0);
 
       const result = await composeBridgedSwap({
         firstLeg,
@@ -472,7 +482,12 @@ async function tryBridgedDebtSwap(
             ...sharedBridgeLegContext(params),
             marginfiAccount: projectedAccount,
             repayOpts: {
-              totalPositionAmount: bridgeBorrowedUi,
+              totalPositionAmount: owedBridge
+                ? computeQuantityUi(
+                    getBalance(bridgeBank.address, projectedAccount.balances),
+                    bridgeBank
+                  ).liabilities.toNumber()
+                : bridgeBorrowedUi,
               repayAmount: bridgeBorrowedUi,
               repayBank: bridgeBank,
               tokenProgram: bridgeTokenProgram,

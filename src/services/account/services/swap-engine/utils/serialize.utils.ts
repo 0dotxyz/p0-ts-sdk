@@ -34,6 +34,7 @@ export interface SerializedTxFootprint {
   payer: string;
   sizeConstraint: number;
   maxSwapTotalAccounts: number;
+  inlineSetup?: { ownedAtaMints: string[] };
 }
 
 export interface SerializedSwapEngineRequest {
@@ -137,6 +138,9 @@ function serializeFootprint(f: TxFootprint): SerializedTxFootprint {
     payer: f.payer.toBase58(),
     sizeConstraint: f.sizeConstraint,
     maxSwapTotalAccounts: f.maxSwapTotalAccounts,
+    inlineSetup: f.inlineSetup && {
+      ownedAtaMints: f.inlineSetup.ownedAtaMints.map((mint) => mint.toBase58()),
+    },
   };
 }
 
@@ -182,6 +186,9 @@ function deserializeFootprint(s: SerializedTxFootprint): TxFootprint {
     payer: new PublicKey(s.payer),
     sizeConstraint: s.sizeConstraint,
     maxSwapTotalAccounts: s.maxSwapTotalAccounts,
+    inlineSetup: s.inlineSetup && {
+      ownedAtaMints: s.inlineSetup.ownedAtaMints.map((mint) => new PublicKey(mint)),
+    },
   };
 }
 

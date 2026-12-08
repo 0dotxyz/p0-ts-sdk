@@ -459,11 +459,13 @@ export function computeProjectedActiveBalancesNoCpi({
           throw Error(`Bank ${targetBank.toBase58()} not found in bankMap`);
         }
 
+        // Venue deposits take the underlying amount; a plain deposit takes the bank's mint, which
+        // for a staked bank is the LST its SOL-per-LST multiplier doesn't apply to
         const assetShareValueMultiplier =
-          assetShareValueMultiplierByBank.get(targetBank.toBase58()) ?? BigNumber(1);
+          decoded.name === "lendingAccountDeposit"
+            ? new BigNumber(1)
+            : (assetShareValueMultiplierByBank.get(targetBank.toBase58()) ?? new BigNumber(1));
 
-        // For integrated protocols: convert underlying token amount to cToken amount
-        // For regular banks: multiplier is 1, so this is a no-op
         const cTokenAmount = depositTokenAmount.div(assetShareValueMultiplier);
 
         // Convert cToken amount to shares using bank's share value
@@ -598,13 +600,15 @@ export function computeProjectedActiveBalancesNoCpi({
           }
           // Per-venue amount semantics:
           // - kaminoWithdraw: amount is already in cToken units → no multiplier
-          // - lendingAccountWithdraw / driftWithdraw / solendWithdraw / juplendWithdraw:
-          //   amount is in underlying units → divide by multiplier to get cToken units
-          //   (multiplier is 1 for regular banks, ≠ 1 for drift / juplend integrations)
-          const isKaminoWithdraw = decoded.name === "kaminoWithdraw";
-          const assetShareValueMultiplier = isKaminoWithdraw
-            ? new BigNumber(1)
-            : (assetShareValueMultiplierByBank.get(targetBank.toBase58()) ?? new BigNumber(1));
+          // - lendingAccountWithdraw: amount is in the bank's mint (a staked bank's LST, not
+          //   the SOL its multiplier converts to) → no multiplier
+          // - driftWithdraw / solendWithdraw / juplendWithdraw: amount is in underlying units
+          //   → divide by multiplier to get cToken units
+          const isUnderlyingAmount =
+            decoded.name !== "kaminoWithdraw" && decoded.name !== "lendingAccountWithdraw";
+          const assetShareValueMultiplier = isUnderlyingAmount
+            ? (assetShareValueMultiplierByBank.get(targetBank.toBase58()) ?? new BigNumber(1))
+            : new BigNumber(1);
           const cTokenAmount = withdrawTokenAmount.div(assetShareValueMultiplier);
           const withdrawShares = getAssetShares(bank, cTokenAmount);
           targetBalance.assetShares = BigNumber.max(

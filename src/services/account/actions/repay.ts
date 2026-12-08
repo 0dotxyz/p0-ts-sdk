@@ -21,6 +21,7 @@ import {
 import {
   isWholePosition,
   computeFlashloanSwapConstraints,
+  computeSwapRepay,
   compileFlashloanPrecheck,
 } from "../utils";
 
@@ -51,13 +52,16 @@ import {
   selectLutsForBanks,
 } from "~/services/transaction";
 import syncInstructions from "~/sync-instructions";
-import { nativeToUi, uiToNative } from "~/utils";
+import { uiToNative } from "~/utils";
 import {
   ASSOCIATED_TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
   NATIVE_MINT,
   TOKEN_2022_PROGRAM_ID,
 } from "~/vendor/spl";
+
+// Repay-all repays the debt as of execution, a little over the snapshot it's sized from
+const SOL_REPAY_ALL_BUFFER = 1.001;
 
 /**
  * Creates a repay instruction for repaying borrowed assets to a Marginfi bank.
@@ -77,7 +81,8 @@ import {
  * @param params.accountAddress - The Marginfi account address
  * @param params.repayAll - Whether to repay the entire liability (default: false)
  * @param params.opts - Optional configuration
- * @param params.opts.wrapAndUnwrapSol - Whether to wrap SOL to wSOL (default: true)
+ * @param params.opts.wrapAndUnwrapSol - Whether to wrap SOL to wSOL (default: true); a repay-all
+ * wraps 0.1% over `amount` to cover interest accrued by execution
  * @param params.opts.wSolBalanceUi - Existing wSOL balance to combine with native SOL (default: 0)
  * @param params.opts.overrideInferAccounts - Optional account overrides for testing/special cases
  *
@@ -107,7 +112,8 @@ export async function makeRepayIx({
     : [];
 
   if (bank.mint.equals(NATIVE_MINT) && wrapAndUnwrapSol) {
-    repayIxs.push(...makeWrapSolIxs(authority, new BigNumber(amount).minus(wSolBalanceUi)));
+    const wrapAmount = new BigNumber(amount).times(repayAll ? SOL_REPAY_ALL_BUFFER : 1);
+    repayIxs.push(...makeWrapSolIxs(authority, wrapAmount.minus(wSolBalanceUi)));
   }
 
   const repayIx =
@@ -312,6 +318,13 @@ async function buildRepayWithCollatFlashloanTx({
   // deferred until after the withdraw ixs exist (they form part of the footprint).
   const swapNeeded = !repayOpts.repayBank.mint.equals(withdrawOpts.withdrawBank.mint);
   let amountToRepay = swapNeeded ? 0 : withdrawOpts.withdrawAmount;
+  let repayAll =
+    !swapNeeded &&
+    isWholePosition(
+      { amount: repayOpts.totalPositionAmount, isLending: true },
+      withdrawOpts.withdrawAmount,
+      repayOpts.repayBank.mintDecimals
+    );
   let swapInstructions: TransactionInstruction[] = [];
   let setupInstructions: TransactionInstruction[] = [];
   let swapLookupTables: AddressLookupTableAccount[] = [];
@@ -548,18 +561,13 @@ async function buildRepayWithCollatFlashloanTx({
       providers: swapEngineProvidersFromOpts(swapOpts),
     });
 
-    const outAmount = nativeToUi(
-      engineResult.quoteResponse.outAmount,
-      repayOpts.repayBank.mintDecimals
-    );
-    const outAmountThreshold = nativeToUi(
-      engineResult.quoteResponse.otherAmountThreshold,
-      repayOpts.repayBank.mintDecimals
-    );
-    amountToRepay =
-      outAmount > repayOpts.totalPositionAmount
-        ? repayOpts.totalPositionAmount
-        : outAmountThreshold;
+    // The flow repays the whole debt: it takes no separate repay amount
+    ({ repayAll, amount: amountToRepay } = computeSwapRepay({
+      bank: repayOpts.repayBank,
+      totalPositionAmount: repayOpts.totalPositionAmount,
+      quote: engineResult.quoteResponse,
+      wholePositionRequested: true,
+    }));
     swapInstructions = engineResult.swapInstructions;
     setupInstructions = engineResult.setupInstructions;
     swapLookupTables = engineResult.swapLuts;
@@ -573,14 +581,7 @@ async function buildRepayWithCollatFlashloanTx({
     amount: amountToRepay,
     accountAddress: marginfiAccount.address,
     authority: marginfiAccount.authority,
-    repayAll: isWholePosition(
-      {
-        amount: repayOpts.totalPositionAmount,
-        isLending: true,
-      },
-      amountToRepay,
-      repayOpts.repayBank.mintDecimals
-    ),
+    repayAll,
     isSync: false,
     opts: {
       wrapAndUnwrapSol: false,

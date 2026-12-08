@@ -1,8 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Connection, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import {
+  ComputeBudgetProgram,
+  Connection,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+} from "@solana/web3.js";
 import BN from "bn.js";
 
-import { getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "~/vendor/spl";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+  NATIVE_MINT,
+  TOKEN_PROGRAM_ID,
+} from "~/vendor/spl";
 
 import { SwapProvider } from "~/services/account/types";
 import type {
@@ -14,6 +25,7 @@ import type {
 // mock factory so the reference is available when `vi.mock` is hoisted.
 const store = vi.hoisted(() => ({
   routes: new Map<string, ProviderSwapRoute[]>(),
+  requestedSlippageBps: [] as (number | undefined)[],
 }));
 
 // Mock the precheck so "fits" is decided purely by the candidate's swap-ix byte
@@ -35,7 +47,14 @@ vi.mock("~/services/account/services/swap-engine/adapters/registry", () => ({
   getSwapAdapter: (provider: string) => {
     const routes = store.routes.get(provider);
     if (!routes) return undefined;
-    return { name: provider, supportsBuild: true, buildCandidates: async () => routes };
+    return {
+      name: provider,
+      supportsBuild: true,
+      buildCandidates: async (req: SwapEngineRequest) => {
+        store.requestedSlippageBps.push(req.slippageBps);
+        return routes;
+      },
+    };
   },
 }));
 
@@ -106,6 +125,8 @@ function makeRequest(): SwapEngineRequest {
     amountNative: 1000,
     inputDecimals: 6,
     outputDecimals: 6,
+    // makeRoute's thresholds are 1% under the output
+    slippageBps: 100,
     taker: PublicKey.default,
     destinationTokenAccount: PublicKey.default,
     connection: {} as unknown as Connection,
@@ -119,6 +140,84 @@ function makeRequest(): SwapEngineRequest {
     providers: [{ provider: SwapProvider.TITAN }, { provider: SwapProvider.JUPITER }],
   };
 }
+
+const withThreshold = (route: ProviderSwapRoute, threshold: number): ProviderSwapRoute => ({
+  ...route,
+  otherAmountThresholdNative: new BN(threshold),
+  quoteResult: { ...route.quoteResult, otherAmountThreshold: String(threshold) },
+});
+
+describe("runSwapEngine slippage", () => {
+  beforeEach(() => {
+    store.routes.clear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  const requestAt = (slippageBps: number) => ({ ...makeRequest(), slippageBps });
+
+  it("rejects a route with a zero minimum output", async () => {
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 1000, 20), 0),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, []);
+
+    await expect(runSwapEngine(requestAt(50))).rejects.toThrow(/slippage/);
+  });
+
+  it("rejects a route looser than the requested slippage, choosing a compliant one", async () => {
+    // 200 bps under its output, against 50 requested
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 1200, 20), 1176),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [
+      withThreshold(makeRoute(SwapProvider.JUPITER, 1000, 20), 995),
+    ]);
+
+    expect((await runSwapEngine(requestAt(50))).provider).toBe(SwapProvider.JUPITER);
+  });
+
+  it("ranks by minimum output, so a higher expected output with a lower minimum loses", async () => {
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 1200, 20), 1190),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [
+      withThreshold(makeRoute(SwapProvider.JUPITER, 1195, 20), 1194),
+    ]);
+
+    const result = await runSwapEngine(requestAt(100));
+    expect(result.provider).toBe(SwapProvider.JUPITER);
+    expect(result.outputAmountNative.toNumber()).toBe(1194);
+  });
+
+  it("accepts a minimum at exactly the requested fractional bps, within one native unit", async () => {
+    // 0.5 bps of 1,000,000 is 50: the floor is 999,950
+    const at = async (threshold: number) => {
+      store.routes.set(SwapProvider.TITAN, [
+        withThreshold(makeRoute(SwapProvider.TITAN, 1_000_000, 20), threshold),
+      ]);
+      store.routes.set(SwapProvider.JUPITER, []);
+      return runSwapEngine(requestAt(0.5));
+    };
+
+    expect((await at(999_950)).outputAmountNative.toNumber()).toBe(999_950);
+    expect((await at(999_949)).outputAmountNative.toNumber()).toBe(999_949);
+    await expect(at(999_948)).rejects.toThrow(/slippage/);
+  });
+
+  it("holds a request without slippage to the 50 bps it asks the providers for", async () => {
+    store.requestedSlippageBps = [];
+    store.routes.set(SwapProvider.TITAN, [
+      withThreshold(makeRoute(SwapProvider.TITAN, 1000, 20), 990),
+    ]);
+    store.routes.set(SwapProvider.JUPITER, [
+      withThreshold(makeRoute(SwapProvider.JUPITER, 1000, 20), 995),
+    ]);
+
+    const result = await runSwapEngine({ ...makeRequest(), slippageBps: undefined });
+    expect(result.provider).toBe(SwapProvider.JUPITER);
+    expect(store.requestedSlippageBps).toEqual([50, 50]);
+  });
+});
 
 describe("runSwapEngine selection", () => {
   beforeEach(() => {
@@ -239,5 +338,60 @@ describe("runSwapEngine selection", () => {
     const result = await runSwapEngine({ ...makeRequest(), taker: TAKER });
 
     expect(result.swapInstructions).toEqual([transferElsewhere, syncOther, swapIx, closeOther]);
+  });
+});
+
+describe("runSwapEngine with inline setup", () => {
+  beforeEach(() => {
+    store.routes.clear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  const OWNED_MINT = PublicKey.unique();
+  const OTHER_MINT = PublicKey.unique();
+  const ataCreate = (mint: PublicKey) =>
+    createAssociatedTokenAccountIdempotentInstruction(
+      TAKER,
+      getAssociatedTokenAddressSync(mint, TAKER, true),
+      TAKER,
+      mint
+    );
+  const inlineRequest = (): SwapEngineRequest => {
+    const req = makeRequest();
+    return {
+      ...req,
+      footprint: req.footprint && {
+        ...req.footprint,
+        inlineSetup: { ownedAtaMints: [OWNED_MINT] },
+      },
+    };
+  };
+
+  it("prefers a smaller fitting route over one that only overflows with its setup counted", async () => {
+    const bigSetup = makeRoute(SwapProvider.TITAN, 5000, 60, "titan-big-setup");
+    bigSetup.setupInstructions = [
+      new TransactionInstruction({ programId: SWAP_PROGRAM, keys: [], data: Buffer.alloc(60) }),
+    ];
+    store.routes.set(SwapProvider.TITAN, [bigSetup]);
+    store.routes.set(SwapProvider.JUPITER, [makeRoute(SwapProvider.JUPITER, 1100, 20, "jup")]);
+
+    expect((await runSwapEngine(makeRequest())).provider).toBe(SwapProvider.TITAN);
+    expect((await runSwapEngine(inlineRequest())).provider).toBe(SwapProvider.JUPITER);
+  });
+
+  it("drops compute-budget ixs and ATA creates the flow owns from the setup it returns", async () => {
+    const route = makeRoute(SwapProvider.JUPITER, 1000, 10, "jup");
+    const otherAtaCreate = ataCreate(OTHER_MINT);
+    route.setupInstructions = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      ataCreate(OWNED_MINT),
+      otherAtaCreate,
+    ];
+    store.routes.set(SwapProvider.JUPITER, [route]);
+    store.routes.set(SwapProvider.TITAN, []);
+
+    expect((await runSwapEngine(makeRequest())).setupInstructions).toHaveLength(3);
+    expect((await runSwapEngine(inlineRequest())).setupInstructions).toEqual([otherAtaCreate]);
   });
 });

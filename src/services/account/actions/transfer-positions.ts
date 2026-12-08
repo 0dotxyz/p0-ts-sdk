@@ -118,7 +118,11 @@ export function classifyAndValidate(params: MakeTransferPositionsTxParams): Clas
     }
 
     const side: TransferPositionSide = balance.assetShares.gt(0) ? "collateral" : "debt";
-    const multiplier = assetShareValueMultiplierByBank.get(bankAddress.toBase58());
+    // A staked bank's multiplier gives SOL per LST, but its legs move the LST itself
+    const multiplier =
+      bank.config.assetTag === AssetTag.STAKED
+        ? undefined
+        : assetShareValueMultiplierByBank.get(bankAddress.toBase58());
     const qty = computeQuantityUi(balance, bank, multiplier);
 
     positions.push({

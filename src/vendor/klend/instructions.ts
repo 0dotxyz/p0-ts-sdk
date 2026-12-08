@@ -94,11 +94,11 @@ export const makeRefreshObligationIx = (
     // obligation: writable, not a signer (typical for state being updated)
     { pubkey: obligation, isSigner: false, isWritable: true },
 
-    // any additional metas (e.g., oracles, reserves, payer signer, sysvars, etc.)
+    // refresh_obligation loads each reserve mutably
     {
       pubkey: reserve,
       isSigner: false,
-      isWritable: false,
+      isWritable: true,
     },
   ];
 

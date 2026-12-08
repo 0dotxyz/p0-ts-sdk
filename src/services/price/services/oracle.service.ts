@@ -15,7 +15,8 @@ import { BankType, RiskTier, OracleSetup } from "~/services/bank";
  * Fetches comprehensive oracle data from multiple providers (Pyth and Scope)
  * Implements intelligent routing based on oracle type and risk tier:
  * - Zero oracles: Returns 0 price immediately
- * - Isolated assets: Uses enriched bank price (no external calls)
+ * - Isolated assets: Fetched like collateral with `isolatedBanksOpts.fetchPrices`; otherwise their
+ *   `staticPricesByBank` price (no external calls), and no entry for a bank without one
  * - Collateral assets: Uses Pyth/Scope with price fallback
  *
  * @param banks - Array of bank objects
@@ -40,13 +41,13 @@ export const fetchOracleData = async (
   const { zeroOracleBanks, isolatedAssetBanks, collateralAssetBanks, fixedAssetBanks } =
     classifyBanksForOracleStrategy(banks);
 
-  // we don't fetch oracle data for zero oracle banks and use the enriched bank price for isolated assets
+  // we don't fetch oracle data for zero oracle banks, nor for isolated assets unless asked to
   const zeroResults = handleZeroOracleBanks(zeroOracleBanks);
 
   const fetchIsolatedPrice = opts?.isolatedBanksOpts?.fetchPrices ?? false;
   const isolatedResults = fetchIsolatedPrice
-    ? handleIsolatedAssetBanks(isolatedAssetBanks, opts?.isolatedBanksOpts?.staticPricesByBank)
-    : new Map();
+    ? new Map<string, OraclePrice>()
+    : handleIsolatedAssetBanks(isolatedAssetBanks, opts?.isolatedBanksOpts?.staticPricesByBank);
 
   // exchange-rate multipliers for banks priced as `base feed x on-chain rate`
   const multiplierByBank = await fetchOracleMultipliers(banks, opts.oracleMultiplierOpts);
@@ -187,7 +188,8 @@ function handleZeroOracleBanks(banks: BankType[]): Map<string, OraclePrice> {
  * Handles isolated asset banks by using static prices
  * @param banks - Array of isolated asset banks
  * @param staticPrices - Optional static prices for isolated assets
- * @returns Map of bank addresses to oracle prices derived from static prices
+ * @returns Map of bank addresses to oracle prices derived from static prices, for the banks that
+ * have one
  */
 function handleIsolatedAssetBanks(
   banks: BankType[],
@@ -196,7 +198,8 @@ function handleIsolatedAssetBanks(
   const oracleMap = new Map<string, OraclePrice>();
 
   banks.forEach((bank) => {
-    const price = staticPrices?.[bank.address.toBase58()] ?? 0;
+    const price = staticPrices?.[bank.address.toBase58()];
+    if (price === undefined) return;
 
     const oraclePrice: OraclePrice = {
       priceRealtime: {
