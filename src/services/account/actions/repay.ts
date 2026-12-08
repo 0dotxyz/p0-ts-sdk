@@ -59,6 +59,9 @@ import {
   TOKEN_2022_PROGRAM_ID,
 } from "~/vendor/spl";
 
+// Repay-all repays the debt as of execution, a little over the snapshot it's sized from
+const SOL_REPAY_ALL_BUFFER = 1.001;
+
 /**
  * Creates a repay instruction for repaying borrowed assets to a Marginfi bank.
  *
@@ -77,7 +80,8 @@ import {
  * @param params.accountAddress - The Marginfi account address
  * @param params.repayAll - Whether to repay the entire liability (default: false)
  * @param params.opts - Optional configuration
- * @param params.opts.wrapAndUnwrapSol - Whether to wrap SOL to wSOL (default: true)
+ * @param params.opts.wrapAndUnwrapSol - Whether to wrap SOL to wSOL (default: true); a repay-all
+ * wraps 0.1% over `amount` to cover interest accrued by execution
  * @param params.opts.wSolBalanceUi - Existing wSOL balance to combine with native SOL (default: 0)
  * @param params.opts.overrideInferAccounts - Optional account overrides for testing/special cases
  *
@@ -107,7 +111,8 @@ export async function makeRepayIx({
     : [];
 
   if (bank.mint.equals(NATIVE_MINT) && wrapAndUnwrapSol) {
-    repayIxs.push(...makeWrapSolIxs(authority, new BigNumber(amount).minus(wSolBalanceUi)));
+    const wrapAmount = new BigNumber(amount).times(repayAll ? SOL_REPAY_ALL_BUFFER : 1);
+    repayIxs.push(...makeWrapSolIxs(authority, wrapAmount.minus(wSolBalanceUi)));
   }
 
   const repayIx =
