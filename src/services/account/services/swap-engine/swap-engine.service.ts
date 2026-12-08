@@ -1,4 +1,4 @@
-import { SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, SystemProgram, TransactionInstruction } from "@solana/web3.js";
 
 import { getSwapAdapter } from "./adapters";
 import {
@@ -14,6 +14,7 @@ import { TransactionBuildingError } from "~/errors";
 import { SwapApiConfig } from "~/services/account/types";
 import { compileFlashloanPrecheck } from "~/services/account/utils/flashloan-size.utils";
 import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
   getAssociatedTokenAddressSync,
   NATIVE_MINT,
   TOKEN_PROGRAM_ID,
@@ -102,12 +103,23 @@ export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineR
         ix.data[0] === TokenInstruction.CloseAccount) &&
       ix.keys[0]?.pubkey.equals(wsolAta));
 
+  // A flow running the setup inline already has a compute budget (the send pipeline's; a second
+  // one is a DuplicateInstruction) and creates the ATAs of `ownedAtaMints` itself
+  const ownedAtaMints = req.footprint?.inlineSetup?.ownedAtaMints;
+  const isInlineSetupDuplicate = (ix: TransactionInstruction) =>
+    ownedAtaMints !== undefined &&
+    (ix.programId.equals(ComputeBudgetProgram.programId) ||
+      (ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) &&
+        ownedAtaMints.some((mint) => ix.keys[3]?.pubkey.equals(mint))));
+
   const candidates = routes.map((route) =>
     annotateFit(
       {
         ...route,
         swapInstructions: route.swapInstructions.filter((ix) => !isProviderSolWrapIx(ix)),
-        setupInstructions: route.setupInstructions.filter((ix) => !isProviderSolWrapIx(ix)),
+        setupInstructions: route.setupInstructions.filter(
+          (ix) => !isProviderSolWrapIx(ix) && !isInlineSetupDuplicate(ix)
+        ),
       },
       req
     )
@@ -159,11 +171,16 @@ export async function runSwapEngine(req: SwapEngineRequest): Promise<SwapEngineR
   };
 }
 
-/** Compile the full inner tx (footprint + this route's swap) to verify it fits. */
+// Compile the full inner tx (footprint + this route's swap, and its setup when the flow runs it
+// inline) to verify it fits.
 function annotateFit(route: ProviderSwapRoute, req: SwapEngineRequest): SwapCandidate {
   const { footprint } = req;
   if (!footprint) throw new Error("runSwapEngine requires a footprint");
-  const allIxs = [...footprint.instructions, ...route.swapInstructions];
+  const allIxs = [
+    ...footprint.instructions,
+    ...(footprint.inlineSetup ? route.setupInstructions : []),
+    ...route.swapInstructions,
+  ];
   const luts = [...footprint.luts, ...route.luts];
 
   const precheck = compileFlashloanPrecheck({

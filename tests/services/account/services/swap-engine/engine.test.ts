@@ -1,8 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Connection, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import {
+  ComputeBudgetProgram,
+  Connection,
+  PublicKey,
+  SystemProgram,
+  TransactionInstruction,
+} from "@solana/web3.js";
 import BN from "bn.js";
 
-import { getAssociatedTokenAddressSync, NATIVE_MINT, TOKEN_PROGRAM_ID } from "~/vendor/spl";
+import {
+  createAssociatedTokenAccountIdempotentInstruction,
+  getAssociatedTokenAddressSync,
+  NATIVE_MINT,
+  TOKEN_PROGRAM_ID,
+} from "~/vendor/spl";
 
 import { SwapProvider } from "~/services/account/types";
 import type {
@@ -239,5 +250,60 @@ describe("runSwapEngine selection", () => {
     const result = await runSwapEngine({ ...makeRequest(), taker: TAKER });
 
     expect(result.swapInstructions).toEqual([transferElsewhere, syncOther, swapIx, closeOther]);
+  });
+});
+
+describe("runSwapEngine with inline setup", () => {
+  beforeEach(() => {
+    store.routes.clear();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  const OWNED_MINT = PublicKey.unique();
+  const OTHER_MINT = PublicKey.unique();
+  const ataCreate = (mint: PublicKey) =>
+    createAssociatedTokenAccountIdempotentInstruction(
+      TAKER,
+      getAssociatedTokenAddressSync(mint, TAKER, true),
+      TAKER,
+      mint
+    );
+  const inlineRequest = (): SwapEngineRequest => {
+    const req = makeRequest();
+    return {
+      ...req,
+      footprint: req.footprint && {
+        ...req.footprint,
+        inlineSetup: { ownedAtaMints: [OWNED_MINT] },
+      },
+    };
+  };
+
+  it("prefers a smaller fitting route over one that only overflows with its setup counted", async () => {
+    const bigSetup = makeRoute(SwapProvider.TITAN, 5000, 60, "titan-big-setup");
+    bigSetup.setupInstructions = [
+      new TransactionInstruction({ programId: SWAP_PROGRAM, keys: [], data: Buffer.alloc(60) }),
+    ];
+    store.routes.set(SwapProvider.TITAN, [bigSetup]);
+    store.routes.set(SwapProvider.JUPITER, [makeRoute(SwapProvider.JUPITER, 1100, 20, "jup")]);
+
+    expect((await runSwapEngine(makeRequest())).provider).toBe(SwapProvider.TITAN);
+    expect((await runSwapEngine(inlineRequest())).provider).toBe(SwapProvider.JUPITER);
+  });
+
+  it("drops compute-budget ixs and ATA creates the flow owns from the setup it returns", async () => {
+    const route = makeRoute(SwapProvider.JUPITER, 1000, 10, "jup");
+    const otherAtaCreate = ataCreate(OTHER_MINT);
+    route.setupInstructions = [
+      ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }),
+      ataCreate(OWNED_MINT),
+      otherAtaCreate,
+    ];
+    store.routes.set(SwapProvider.JUPITER, [route]);
+    store.routes.set(SwapProvider.TITAN, []);
+
+    expect((await runSwapEngine(makeRequest())).setupInstructions).toHaveLength(3);
+    expect((await runSwapEngine(inlineRequest())).setupInstructions).toEqual([otherAtaCreate]);
   });
 });

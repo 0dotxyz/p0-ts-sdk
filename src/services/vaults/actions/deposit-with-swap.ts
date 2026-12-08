@@ -147,6 +147,9 @@ export async function makeVaultDepositWithSwapTx(
       // Non-flashloan single tx: the swap may use the full tx budget.
       sizeConstraint: MAX_TX_SIZE,
       maxSwapTotalAccounts: MAX_ACCOUNT_LOCKS,
+      // The route's setup runs in this tx; the wrap creates the wSOL ATA, but the route must
+      // create the asset ATA its output lands in
+      inlineSetup: { ownedAtaMints: isNativeSol ? [WSOL_MINT] : [] },
     },
     providers: swapEngineProvidersFromOpts(swapOpts),
   });

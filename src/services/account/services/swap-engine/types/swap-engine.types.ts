@@ -25,6 +25,12 @@ export interface TxFootprint {
   sizeConstraint: number;
   /** Available swap account-slot budget (net of the flashloan wrapper). */
   maxSwapTotalAccounts: number;
+  /**
+   * Set when the flow runs the route's setup instructions in this same transaction: the engine
+   * drops their compute-budget ixs and the ATA creates for `ownedAtaMints` (ATAs the flow creates
+   * itself), counts the rest in the fit check, and returns that filtered setup.
+   */
+  inlineSetup?: { ownedAtaMints: PublicKey[] };
 }
 
 /** Provider-agnostic swap request handed to the engine. */
