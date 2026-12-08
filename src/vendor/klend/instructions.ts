@@ -37,7 +37,8 @@ export function makeRefreshObligationIx(
   reserve: Address
 ): Instruction {
   const ix = getRefreshObligationInstruction({ lendingMarket, obligation });
-  return { ...ix, accounts: [...ix.accounts, { address: reserve, role: AccountRole.READONLY }] };
+  // klend loads each obligation reserve mutably, which fails on an account not writable in the tx
+  return { ...ix, accounts: [...ix.accounts, { address: reserve, role: AccountRole.WRITABLE }] };
 }
 
 /** Refreshes many reserves in one instruction without updating prices. */
