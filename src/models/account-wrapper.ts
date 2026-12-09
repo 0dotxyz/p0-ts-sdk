@@ -616,7 +616,8 @@ export class MarginfiAccountWrapper {
 
   /**
    * Maximum withdrawal (UI units) from `bankAddress` that keeps the account healthy;
-   * `ignoreBankLimits` skips the liquidity and rate-limiter clamps.
+   * `ignoreBankLimits` skips the liquidity and rate-limiter clamps. SOL-equivalent for a STAKED
+   * bank: divide by its multiplier for the LST amount a withdraw takes.
    */
   computeMaxWithdrawForBank(
     bankAddress: Address,

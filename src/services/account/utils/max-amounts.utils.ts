@@ -394,7 +394,8 @@ export interface ComputeMaxWithdrawForBankParams {
  * preventing withdrawals that would leave the account close to liquidation.
  *
  * @param params - Configuration object for max withdraw computation
- * @returns Maximum amount that can be withdrawn (in UI units)
+ * @returns Maximum amount that can be withdrawn (in UI units). For a STAKED bank it's
+ * SOL-equivalent; divide by the bank's multiplier for the LST amount a withdraw takes.
  *
  * @example
  * ```typescript

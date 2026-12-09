@@ -77,6 +77,50 @@ describe("makeSwapDebtTx", () => {
     expect(unwrapOption(repay.data.repayAll)).toBe(true);
   });
 
+  it("repays only the guaranteed output of a partial request, even when the quote covers the debt", async () => {
+    const result = await makeSwapDebtTx({
+      programAddress,
+      marginfiAccount,
+      authority: createNoopSigner(marginfiAccount.authority),
+      rpc: stubbedRpc,
+      bankMap,
+      bankMetadataMap: {},
+      assetShareValueMultiplierByBank: new Map(),
+      repayOpts: {
+        repayBank: mainnetBanks.sol,
+        tokenProgram,
+        totalPositionAmount: 0.123456789123,
+        repayAmount: 0.1,
+        marketPrice: 150,
+      },
+      borrowOpts: { borrowBank, tokenProgram, marketPrice: 1 },
+      swapOpts: {},
+      txFormat: { version: 0, luts: {} },
+      swapEngineRunner: async () => ({
+        swapInstructions: [
+          { programAddress: swapProgram, accounts: [], data: new Uint8Array([1]) },
+        ],
+        setupInstructions: [],
+        swapLuts: {},
+        quoteResponse: {
+          inAmount: "18700000",
+          outAmount: "124000000",
+          otherAmountThreshold: "123400000",
+          slippageBps: 50,
+        },
+        outputAmountNative: 123_400_000n,
+        provider: SwapProvider.JUPITER,
+      }),
+    });
+
+    const [repay] = findMarginfiIxs(
+      MarginfiInstruction.LendingAccountRepay,
+      result.transactions[result.actionTxIndex]
+    );
+    expect(unwrapOption(repay.data.repayAll)).toBe(false);
+    expect(repay.data.amount).toBe(123_400_000n);
+  });
+
   it("borrows what a pinned route takes in and repays its minimum output", async () => {
     const pinnedSwap = { programAddress: swapProgram, accounts: [], data: new Uint8Array([7]) };
     let engineCalled = false;
@@ -192,5 +236,80 @@ describe("makeSwapDebtTx", () => {
       result.transactions[result.actionTxIndex]
     ).filter((ix) => ix.accounts.bank.address === mainnetBanks.sol.address);
     expect(unwrapOption(solRepay.data.repayAll)).toBe(false);
+  });
+
+  it("doesn't repay-all a bridge the account owed a little of, even when the quote covers it", async () => {
+    // The account owes `otherDebtBank` and 0.0001 SOL; the bridged swap borrows 0.07 SOL more
+    const firstFree = marginfiAccount.balances.findIndex((balance) => !balance.active);
+    const solShares = new BigNumber(100_000).div(mainnetBanks.sol.liabilityShareValue);
+    const balances = marginfiAccount.balances.map((balance, index) => {
+      if (index === firstFree) {
+        return {
+          ...balance,
+          active: true,
+          bankPk: otherDebtBank.address,
+          assetShares: new BigNumber(0),
+          liabilityShares: new BigNumber(10e6),
+        };
+      }
+      return balance.bankPk === mainnetBanks.sol.address
+        ? { ...balance, liabilityShares: solShares }
+        : balance;
+    });
+    const quote = (inAmount: string, outAmount: string, otherAmountThreshold = outAmount) => ({
+      swapInstructions: [{ programAddress: swapProgram, accounts: [], data: new Uint8Array([1]) }],
+      setupInstructions: [],
+      swapLuts: {},
+      quoteResponse: { inAmount, outAmount, otherAmountThreshold, slippageBps: 50 },
+      outputAmountNative: BigInt(otherAmountThreshold),
+      provider: SwapProvider.JUPITER,
+    });
+    const price = (value: number) => ({ priceRealtime: { price: new BigNumber(value) } });
+
+    const result = await makeBridgedSwapDebtTx({
+      programAddress,
+      marginfiAccount: { ...marginfiAccount, balances },
+      authority: createNoopSigner(marginfiAccount.authority),
+      rpc: stubbedRpc,
+      bankMap,
+      bankMetadataMap: {},
+      assetShareValueMultiplierByBank: new Map(),
+      repayOpts: {
+        repayBank: otherDebtBank,
+        tokenProgram,
+        totalPositionAmount: 10,
+        marketPrice: 1,
+      },
+      borrowOpts: { borrowBank, tokenProgram, marketPrice: 1 },
+      swapOpts: {},
+      txFormat: { version: 0, luts: {} },
+      bridgeOpts: {
+        bridgeCandidateMints: [mainnetBanks.sol.mint],
+        tokenProgramByMint: new Map([[mainnetBanks.sol.mint, tokenProgram]]),
+      },
+      oraclePrices: new Map([
+        [otherDebtBank.address, price(1)],
+        [mainnetBanks.sol.address, price(150)],
+        [borrowBank.address, price(1)],
+      ]) as never,
+      swapEngineRunner: async (request: SwapEngineRequest) => {
+        if (request.inputMint === borrowBank.mint && request.outputMint === otherDebtBank.mint) {
+          throw TransactionBuildingError.swapQuoteFailed("test", "", "", "no route");
+        }
+        // Close leg at market with 50 bps slippage on a borrow carrying 50 bps: it's expected to
+        // return 0.07035 SOL, over the 0.0701 SOL owed, but the leg asks for the 0.07 SOL bridged
+        return request.outputMint === otherDebtBank.mint
+          ? quote("70000000", "10100000")
+          : quote("10552500", "70350000", "69998250");
+      },
+    });
+
+    const [solRepay] = findMarginfiIxs(
+      MarginfiInstruction.LendingAccountRepay,
+      result.transactions[result.actionTxIndex]
+    ).filter((ix) => ix.accounts.bank.address === mainnetBanks.sol.address);
+    expect(unwrapOption(solRepay.data.repayAll)).toBe(false);
+    // Leaves the 0.0001 SOL owed before plus 1_750 lamports (slippage² × the bridge) of the bridge
+    expect(solRepay.data.amount).toBe(69_998_250n);
   });
 });

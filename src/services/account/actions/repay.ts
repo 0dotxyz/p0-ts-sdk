@@ -26,6 +26,7 @@ import {
 import {
   isWholePosition,
   computeFlashloanSwapConstraints,
+  computeSwapRepay,
   compileFlashloanPrecheck,
 } from "../utils";
 
@@ -50,7 +51,7 @@ import {
   TransactionType,
   withLookupTables,
 } from "~/services/transaction";
-import { nativeToUi, uiToNative } from "~/utils";
+import { uiToNative } from "~/utils";
 
 /**
  * Repays `amount` (UI units of the bank's mint) of `bank`'s liability; `repayAll` closes the
@@ -136,8 +137,8 @@ export async function makeRepayTx(params: MakeRepayTxParams): Promise<SolanaTran
 /**
  * Repays `repayOpts.repayBank`'s liability with collateral in one flash loan: withdraws
  * `withdrawOpts.withdrawAmount` (UI units) from `withdrawOpts.withdrawBank`, swaps it into the
- * repay mint when the mints differ, and repays the swap's minimum output (the withdrawn amount
- * when no swap is needed), or the whole liability when the quoted output covers
+ * repay mint when the mints differ, and repays the swap's guaranteed minimum output (the withdrawn
+ * amount when no swap is needed), or the whole liability when the expected output covers
  * `repayOpts.totalPositionAmount`. ATA creation and integration-bank refreshes go in
  * transactions before the flash loan and `ordersToClose` in one after it, which must land in the
  * same bundle when `mustBeAtomicBundle` is set.
@@ -366,16 +367,13 @@ async function buildRepayWithCollatFlashloanTx({
       providers: swapEngineProvidersFromOpts(swapOpts),
     });
 
-    const outAmount = nativeToUi(
-      engineResult.quoteResponse.outAmount,
-      repayOpts.repayBank.mintDecimals
-    );
-    const outAmountThreshold = nativeToUi(
-      engineResult.quoteResponse.otherAmountThreshold,
-      repayOpts.repayBank.mintDecimals
-    );
-    repayAll = outAmount > repayOpts.totalPositionAmount;
-    amountToRepay = repayAll ? repayOpts.totalPositionAmount : outAmountThreshold;
+    // The flow repays the whole debt: it takes no separate repay amount
+    ({ repayAll, amount: amountToRepay } = computeSwapRepay({
+      bank: repayOpts.repayBank,
+      totalPositionAmount: repayOpts.totalPositionAmount,
+      quote: engineResult.quoteResponse,
+      wholePositionRequested: true,
+    }));
     swapInstructions = engineResult.swapInstructions;
     setupInstructions = engineResult.setupInstructions;
     swapLookupTables = engineResult.swapLuts;

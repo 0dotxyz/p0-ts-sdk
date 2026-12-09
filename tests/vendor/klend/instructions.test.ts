@@ -62,13 +62,13 @@ describe("klend refresh instructions", () => {
     expect([...(ix.data ?? [])]).toEqual([2, 218, 138, 235, 79, 201, 25, 102]);
   });
 
-  it("refreshes an obligation with its reserve appended", () => {
+  it("refreshes an obligation with its reserve appended writable", () => {
     const ix = makeRefreshObligationIx(key(1), key(2), key(3));
 
     expect(ix.accounts).toEqual([
       { address: key(1), role: AccountRole.READONLY },
       { address: key(2), role: AccountRole.WRITABLE },
-      { address: key(3), role: AccountRole.READONLY },
+      { address: key(3), role: AccountRole.WRITABLE },
     ]);
     expect([...(ix.data ?? [])]).toEqual([33, 132, 147, 228, 151, 192, 72, 89]);
   });

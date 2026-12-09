@@ -6,6 +6,7 @@ import { describe, it, expect } from "vitest";
 import accountFixtures from "../../../fixtures/mainnet-accounts.json";
 import bankFixtures from "../../../fixtures/mainnet-banks.json";
 import { key } from "../../../helpers/addresses";
+import { makeAccount, makeBalance, makeBank } from "../../../helpers/factories";
 
 import { TransactionBuildingError, TransactionBuildingErrorCode } from "~/errors";
 import {
@@ -116,6 +117,36 @@ describe("classifyAndValidate (costly position limit)", () => {
     expect(() =>
       classifyAndValidate({ ...params, bankAddresses: [staked[0].address] })
     ).not.toThrow();
+  });
+});
+
+describe("classifyAndValidate (amounts)", () => {
+  it("sizes staked collateral in LST, not the SOL-equivalent its multiplier prices it at", () => {
+    const staked = makeBank({ mintDecimals: 9, config: { assetTag: AssetTag.STAKED } });
+    const kamino = makeBank({ mintDecimals: 9, config: { assetTag: AssetTag.KAMINO } });
+    const marginfiAccount = makeAccount([
+      makeBalance(staked, "asset", 100e9),
+      makeBalance(kamino, "asset", 100e9),
+    ]);
+    const params: MakeTransferPositionsTxParams = {
+      programAddress: key(99),
+      authority: createNoopSigner(marginfiAccount.authority),
+      rpc: {} as never,
+      marginfiAccount,
+      bankAddresses: [staked.address, kamino.address],
+      bankMap: new Map([staked, kamino].map((b) => [b.address, b])),
+      bankMetadataMap: {},
+      assetShareValueMultiplierByBank: new Map([
+        [staked.address, new BigNumber(1.15)],
+        [kamino.address, new BigNumber(2)],
+      ]),
+      tokenProgramsByBank: new Map([staked, kamino].map((b) => [b.address, TOKEN_PROGRAM_ADDRESS])),
+      txFormat: { version: 0, luts: {} },
+    };
+
+    const amounts = classifyAndValidate(params).map((p) => p.uiAmount.toNumber());
+    // The deposit leg takes LST for a staked bank and the underlying token for Kamino
+    expect(amounts).toEqual([100, 200]);
   });
 });
 

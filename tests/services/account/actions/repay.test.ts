@@ -232,7 +232,7 @@ describe("makeRepayWithCollatTx", () => {
     expect(repayIxOf(result).repayAll).toBe(true);
   });
 
-  it("repays the minimum output, not all, when the quote falls short of the debt", async () => {
+  it("leaves at least one share when the quote falls just short of the debt", async () => {
     const result = await repayWithCollat({
       withdrawBank: usdcCollateralBank,
       withdrawAmount: 20,
@@ -240,7 +240,10 @@ describe("makeRepayWithCollatTx", () => {
     });
     const repay = repayIxOf(result);
     expect(repay.repayAll).toBe(false);
-    expect(repay.amount).toBe(123_456_789n);
+    // 123_456_789.123 native owed, a share is worth ~1.226 native: repaying 123_456_789 would
+    // leave 0.1 shares, which the program rejects (IllegalBalanceState)
+    expect(mainnetBanks.sol.liabilityShareValue.toFixed(3)).toBe("1.226");
+    expect(repay.amount).toBe(123_456_787n);
   });
 
   it("closes the orders in a transaction after the flashloan, as one bundle", async () => {

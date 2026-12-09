@@ -19,6 +19,7 @@ import { MakeSwapDebtTxParams, SwapFlowTxResult, SwapQuoteResult } from "../type
 import {
   computeFlashloanSwapConstraints,
   computeQuantityUi,
+  computeSwapRepay,
   compileFlashloanPrecheck,
   filterRouteSetupIxs,
   getBalance,
@@ -168,6 +169,7 @@ async function buildSwapDebtFlashloanTx({
   }
 
   const actualRepayAmount = Math.min(repayAmount ?? totalPositionAmount, totalPositionAmount);
+  const wholePositionRequested = actualRepayAmount >= totalPositionAmount;
 
   const cuRequestIxs = [
     getSetComputeUnitLimitInstruction({ units: 1_200_000 }),
@@ -187,7 +189,7 @@ async function buildSwapDebtFlashloanTx({
     repayMarketPrice: repayOpts.marketPrice,
     borrowMarketPrice: borrowOpts.marketPrice,
     slippageBps: swapOpts.swapConfig?.slippageBps,
-    isRepayAll: actualRepayAmount >= totalPositionAmount,
+    isRepayAll: wholePositionRequested,
   });
 
   const swapConstraints = await computeFlashloanSwapConstraints({
@@ -248,12 +250,12 @@ async function buildSwapDebtFlashloanTx({
       });
 
   const quoteResponse = engineResult.quoteResponse;
-  const outAmount = nativeToUi(quoteResponse.outAmount, repayBank.mintDecimals);
-  const outAmountThreshold = nativeToUi(quoteResponse.otherAmountThreshold, repayBank.mintDecimals);
-
-  // An expected output above the debt repays all of it; otherwise repay the guaranteed minimum
-  const repayAll = outAmount > totalPositionAmount;
-  const amountToRepay = repayAll ? totalPositionAmount : outAmountThreshold;
+  const { repayAll, amount: amountToRepay } = computeSwapRepay({
+    bank: repayBank,
+    totalPositionAmount,
+    quote: quoteResponse,
+    wholePositionRequested,
+  });
 
   // ExactIn: the quote's input is the borrow
   const borrowAmount = nativeToUi(quoteResponse.inAmount, borrowBank.mintDecimals);

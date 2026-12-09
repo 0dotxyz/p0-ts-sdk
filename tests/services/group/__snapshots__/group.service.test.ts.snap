@@ -192,6 +192,11 @@ exports[`group admin instructions > adds a permissionless staked bank for a vali
       false,
       false,
     ],
+    [
+      "DC2JCeBWXLnZ2rGhYy8wZ8qAHWwNXSDEK1m262KuqSnC",
+      false,
+      false,
+    ],
   ],
   "data": "7fbb7922bba7ee660000000000000000",
   "programAddress": "MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA",

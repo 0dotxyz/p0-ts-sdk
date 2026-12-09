@@ -15,6 +15,12 @@ import {
   makeAddPermissionlessStakedBankIx,
   makePoolAddBankIx,
 } from "~/services/group/group.service";
+import {
+  findPoolAddress,
+  findPoolMintAddress,
+  findPoolOnRampAddress,
+  findPoolStakeAddress,
+} from "~/vendor/single-spl-pool";
 
 const programAddress = address("MFv2hWf31Z9kbCa1snEPYctwafyhdvnV7FZnsebVacA");
 
@@ -28,7 +34,9 @@ const serialize = (ix: Instruction) => ({
   data: Buffer.from(ix.data ?? []).toString("hex"),
 });
 
-// Wire format matches the v2.8.3 (Anchor) builders for the same inputs.
+// Snapshots pin each instruction's accounts, roles and data. The add-bank one matches the v2.8.3
+// (Anchor) builder for the same inputs; the staked one adds the on-ramp v2.8.3 left out, which the
+// program requires.
 describe("group admin instructions", () => {
   it("adds a bank with a compact config (two-point curve padded to five)", async () => {
     const ix = await makePoolAddBankIx({
@@ -81,5 +89,25 @@ describe("group admin instructions", () => {
     });
 
     expect(serialize(ix)).toMatchSnapshot();
+  });
+
+  it("passes the oracle, LST mint, stake pool and on-ramp as the staked oracle accounts", async () => {
+    const pythOracle = address("7AviUf9nL62mcxNbQGKm4nKDQnPjswo6c5MX4D57HmyE");
+    const voteAccountAddress = address("48oxpSHQkM4sdXUY9NQ8KnEtebzZbyk8uUT7JRdVQNuf");
+    const ix = await makeAddPermissionlessStakedBankIx({
+      programAddress,
+      groupAddress: address("4qp6Fx6tnZkY5Wropq9wUYgtFxXKwE6viZxFHg3rdAG8"),
+      voteAccountAddress,
+      feePayer: createNoopSigner(key(8)),
+      pythOracle,
+    });
+
+    const pool = await findPoolAddress(voteAccountAddress);
+    expect(ix.accounts?.slice(-4).map((meta) => meta.address)).toEqual([
+      pythOracle,
+      await findPoolMintAddress(pool),
+      await findPoolStakeAddress(pool),
+      await findPoolOnRampAddress(pool),
+    ]);
   });
 });

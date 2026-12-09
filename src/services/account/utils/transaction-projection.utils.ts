@@ -215,8 +215,9 @@ function closesPosition(
  * marginfi instructions are considered. Instructions operating on a different
  * marginfi account than `account` are ignored.
  *
- * **Integrated Protocols**: For Kamino/Drift deposits, the `assetShareValueMultiplierByBank`
- * is used to convert cToken amounts to actual asset quantities before computing shares.
+ * **Integrated Protocols**: For venue deposits and withdraws (Kamino, Drift, Solend, JupLend) taking
+ * the underlying token, `assetShareValueMultiplierByBank` converts the amount to the venue's share
+ * token before computing shares. Plain deposits and withdraws, a staked bank's included, ignore it.
  *
  * @param account - The marginfi account whose balances are projected
  * @param instructions - Instructions to simulate
@@ -327,11 +328,13 @@ export function computeProjectedActiveBalancesNoCpi({
           throw Error(`Bank ${targetBank} not found in bankMap`);
         }
 
+        // A venue deposit takes the underlying token, which the multiplier converts to the venue's
+        // share token; a plain deposit takes the bank's mint (for a staked bank its LST, not the
+        // SOL-equivalent its multiplier quotes)
         const assetShareValueMultiplier =
-          assetShareValueMultiplierByBank.get(targetBank) ?? BigNumber(1);
-
-        // For integrated protocols: convert underlying token amount to cToken amount
-        // For regular banks: multiplier is 1, so this is a no-op
+          parsed.instructionType === MarginfiInstruction.LendingAccountDeposit
+            ? new BigNumber(1)
+            : (assetShareValueMultiplierByBank.get(targetBank) ?? new BigNumber(1));
         const cTokenAmount = depositTokenAmount.div(assetShareValueMultiplier);
 
         // Convert cToken amount to shares using bank's share value
@@ -452,11 +455,14 @@ export function computeProjectedActiveBalancesNoCpi({
           }
           // Per-venue amount semantics:
           // - kaminoWithdraw: amount is already in cToken units → no multiplier
-          // - lendingAccountWithdraw / driftWithdraw / solendWithdraw / juplendWithdraw:
-          //   amount is in underlying units → divide by multiplier to get cToken units
-          //   (multiplier is 1 for regular banks, ≠ 1 for drift / juplend integrations)
-          const isKaminoWithdraw = parsed.instructionType === MarginfiInstruction.KaminoWithdraw;
-          const assetShareValueMultiplier = isKaminoWithdraw
+          // - lendingAccountWithdraw: amount is in the bank's mint (for a staked bank its LST, not
+          //   the SOL-equivalent its multiplier quotes) → no multiplier
+          // - driftWithdraw / solendWithdraw / juplendWithdraw: amount is in underlying units →
+          //   divide by the multiplier to get the venue's share units
+          const inBankUnits =
+            parsed.instructionType === MarginfiInstruction.KaminoWithdraw ||
+            parsed.instructionType === MarginfiInstruction.LendingAccountWithdraw;
+          const assetShareValueMultiplier = inBankUnits
             ? new BigNumber(1)
             : (assetShareValueMultiplierByBank.get(targetBank) ?? new BigNumber(1));
           const cTokenAmount = withdrawTokenAmount.div(assetShareValueMultiplier);
