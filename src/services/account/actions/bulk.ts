@@ -21,10 +21,6 @@ import {
   TransactionType,
 } from "~/services/transaction";
 
-// Repay-all repays the debt as of execution, a little over the snapshot it's sized from; the extra
-// wrapped SOL comes back when the wSOL account is closed after the repays
-const SOL_REPAY_ALL_BUFFER = 1.001;
-
 const invalidSelection =
   (address: Address) =>
   (message: string): Error =>
@@ -209,16 +205,14 @@ export async function makeBulkRepayTx(params: MakeBulkRepayTxParams): Promise<Bu
     if (!balance || !balance.liabilityShares.gt(0)) {
       throw invalidSelection(bankAddress)("no debt to repay");
     }
-    const uiAmount = computeQuantityUi(balance, bank).liabilities;
-    const isSol = bank.mint === WSOL_MINT;
-    repaysSol ||= isSol;
+    repaysSol ||= bank.mint === WSOL_MINT;
 
     repayIxs.push(
       ...(await makeRepayIx({
         programAddress,
         bank,
         tokenProgram,
-        amount: isSol ? uiAmount.times(SOL_REPAY_ALL_BUFFER) : uiAmount,
+        amount: computeQuantityUi(balance, bank).liabilities,
         marginfiAccount,
         authority,
         repayAll: true,
