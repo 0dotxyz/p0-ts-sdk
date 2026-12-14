@@ -74,7 +74,7 @@ const bank = client.getBank(new PublicKey("BANK_ADDRESS"));
 
 // Option 2: Get all banks for a mint (e.g., USDC)
 const USDC_MINT = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-const usdcBanks = client.getBanksByMint(USDC_MINT);
+const usdcBank = client.getBanksByMint(USDC_MINT, AssetTag.DEFAULT)[0];
 ```
 
 ### 4. Deposit Tokens
@@ -117,11 +117,11 @@ const borrowTx = await wrappedAccount.makeBorrowTx(
 import { MarginRequirementType } from "@0dotxyz/p0-ts-sdk";
 
 // Get free collateral in USD
-const freeCollateral = wrappedAccount.computeFreeCollateral();
+const freeCollateral = wrappedAccount.computeFreeCollateralFromCache();
 console.log(`Free collateral: $${freeCollateral.toString()}`);
 
 // Get health components
-const health = wrappedAccount.computeHealthComponents(MarginRequirementType.Initial);
+const health = wrappedAccount.computeHealthComponentsFromCache(MarginRequirementType.Initial);
 
 const healthFactor = health.assets.div(health.liabilities);
 console.log(`Health factor: ${healthFactor.toString()}`);
@@ -197,7 +197,7 @@ const wrapped = new MarginfiAccountWrapper(account, client);
 // All methods have access to banks, oracles, etc.
 wrapped.computeMaxBorrowForBank(bankAddress);
 wrapped.makeDepositTx(bankAddress, amount);
-wrapped.computeFreeCollateral();
+wrapped.computeFreeCollateralFromCache();
 ```
 
 ### Bank
@@ -231,11 +231,11 @@ balance.active; // Is position active?
 The SDK provides optimized entry points:
 
 ```typescript
-// Main SDK (core functionality)
-import { Project0Client, MarginfiAccount, getConfig } from "@0dotxyz/p0-ts-sdk";
+// Main SDK (core functionality, oracle prices)
+import { Project0Client, MarginfiAccount, fetchOracleData, getConfig } from "@0dotxyz/p0-ts-sdk";
 
-// Vendor utilities (oracle integrations, Jupiter, etc.)
-import { fetchOracleData, OraclePrice } from "@0dotxyz/p0-ts-sdk/vendor";
+// Vendor integrations (Kamino, Drift, JupLend, Gamma, Scope, ... decoders and types)
+import { decodeKlendReserveData } from "@0dotxyz/p0-ts-sdk/vendor";
 ```
 
 **Why separate vendor exports?**
@@ -282,10 +282,10 @@ Built-in account health monitoring:
 import { MarginRequirementType } from "@0dotxyz/p0-ts-sdk";
 
 // Free collateral (how much you can still borrow)
-const free = wrapped.computeFreeCollateral();
+const free = wrapped.computeFreeCollateralFromCache();
 
 // Health components (assets vs liabilities)
-const health = wrapped.computeHealthComponents(
+const health = wrapped.computeHealthComponentsFromCache(
   MarginRequirementType.Initial // or Maintenance
 );
 
