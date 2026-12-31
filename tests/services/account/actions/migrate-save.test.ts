@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { key } from "../../../helpers/addresses";
 import { makeAccount, makeBalance } from "../../../helpers/factories";
-import { findMarginfiIxs } from "../../../helpers/ix";
+import { findMarginfiIxs, isMarginfiIx } from "../../../helpers/ix";
 import { mainnetBankMap, mainnetBanks } from "../../../helpers/mainnet";
 import { stubRpcFetch, stubbedRpc } from "../../../helpers/rpc";
 
@@ -196,6 +196,20 @@ describe("makeRepaySaveWithCollateralTx", () => {
     await expect(
       repay({ marginfiAccount: makeAccount([makeBalance(bank, "asset", 1)]) })
     ).rejects.toThrow("already has a position");
+  });
+
+  it("passes the account's other banks to the borrow, which the program checks", async () => {
+    const otherBank = [...mainnetBankMap.values()].find((b) => b.address !== bank.address);
+    if (!otherBank) throw new Error("no other bank in the fixtures");
+    const result = await repay({
+      marginfiAccount: makeAccount([makeBalance(otherBank, "asset", 1)]),
+      txFormat: { version: 1 },
+    });
+    const flashloan = result.transactions[result.actionTxIndex];
+    const borrow = flashloan.message.instructions.find(
+      isMarginfiIx(MarginfiInstruction.LendingAccountBorrow)
+    );
+    expect(borrow?.accounts?.map(({ address }) => address)).toContain(otherBank.address);
   });
 
   it("rejects a debt the obligation doesn't have", async () => {

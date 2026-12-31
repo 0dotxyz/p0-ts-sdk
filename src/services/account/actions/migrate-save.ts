@@ -319,7 +319,7 @@ export async function makeRepaySaveWithCollateralTx(
     getSetComputeUnitPriceInstruction({ microLamports: 1 }),
     ...(await makeBorrowIx({
       ...flashloanBankParams,
-      opts: { createAta: false, unwrapSol: false, activeBanks: [] },
+      opts: { createAta: false, unwrapSol: false },
     })),
   ];
   const afterSwapIxs = [
