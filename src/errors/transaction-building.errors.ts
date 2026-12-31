@@ -27,6 +27,7 @@ export enum TransactionBuildingErrorCode {
   FEE_STATE_NOT_FOUND = "FEE_STATE_NOT_FOUND",
   ROLL_PT_INVALID = "ROLL_PT_INVALID",
   INVALID_AMOUNT = "INVALID_AMOUNT",
+  SAVE_MIGRATION_INVALID = "SAVE_MIGRATION_INVALID",
 }
 
 /**
@@ -147,6 +148,9 @@ export interface TransactionBuildingErrorDetails {
   };
   [TransactionBuildingErrorCode.INVALID_AMOUNT]: {
     amount: number;
+    reason: string;
+  };
+  [TransactionBuildingErrorCode.SAVE_MIGRATION_INVALID]: {
     reason: string;
   };
 }
@@ -518,6 +522,20 @@ export class TransactionBuildingError<
       TransactionBuildingErrorCode.INVALID_AMOUNT,
       `Invalid amount ${amount}: ${reason}`,
       { amount, reason }
+    );
+  }
+
+  /**
+   * A step of a Save migration can't be built from its inputs: a reserve, debt or deposit is missing,
+   * or the P0 account can't be used for it.
+   */
+  static saveMigrationInvalid(
+    reason: string
+  ): TransactionBuildingError<TransactionBuildingErrorCode.SAVE_MIGRATION_INVALID> {
+    return new TransactionBuildingError(
+      TransactionBuildingErrorCode.SAVE_MIGRATION_INVALID,
+      `Invalid Save migration: ${reason}`,
+      { reason }
     );
   }
 
