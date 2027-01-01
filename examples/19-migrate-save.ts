@@ -68,6 +68,13 @@ async function migrateSaveExample() {
       if (!bank) throw new Error(`P0 has no bank for ${liquidityMint}`);
       return bank;
     };
+    const marketPriceOf = (reserveAddress: Address) => {
+      const { liquidityMint } = reserveOf(reserveAddress);
+      const bank = client.banks.find(({ mint }) => mint === liquidityMint);
+      const price = bank && client.oraclePriceByBank.get(bank.address);
+      if (!price) throw new Error(`P0 has no price for ${liquidityMint}`);
+      return price.priceRealtime.price.toNumber();
+    };
     const depositUsd = (deposit: SaveObligationDeposit) =>
       computeSaveDepositUsd(deposit, reserveOf(deposit.reserve)).toNumber();
 
@@ -99,7 +106,9 @@ async function migrateSaveExample() {
         assetShareValueMultiplierByBank: client.assetShareValueMultiplierByBank,
         obligation,
         borrowReserve: borrow.reserve,
+        debtMarketPrice: marketPriceOf(borrow.reserve),
         collateralReserve: largestDeposit.reserve,
+        collateralMarketPrice: marketPriceOf(largestDeposit.reserve),
         collateralBank: bankOf(largestDeposit.reserve),
         swapOpts: { swapConfig: getSwapConfig() },
       });

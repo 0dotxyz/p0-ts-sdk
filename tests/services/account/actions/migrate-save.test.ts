@@ -147,7 +147,9 @@ describe("makeRepaySaveWithCollateralTx", () => {
       assetShareValueMultiplierByBank: new Map<string, BigNumber>(),
       obligation,
       borrowReserve: debtReserve.address,
+      debtMarketPrice: 1,
       collateralReserve: collateralReserve.address,
+      collateralMarketPrice: 100,
       collateralBank: bank,
       swapOpts: {},
       swapEngineRunner: swapRunner(101_000_000n),
@@ -167,6 +169,14 @@ describe("makeRepaySaveWithCollateralTx", () => {
     expect((cTokens * 12n) / 10n).toBeGreaterThan(borrow.data.amount);
     expect(result.obligation.borrows).toEqual([]);
     expect(result.obligation.deposits[0].collateralAmount).toBe(10_000_000_000n - cTokens);
+  });
+
+  it("sizes the swap with the given market prices, not the ones Save stored", async () => {
+    const { collateralSold } = await repay();
+    const atTwiceThePrice = await repay({ collateralMarketPrice: 200 });
+    expect(atTwiceThePrice.collateralSold).toBeCloseTo(collateralSold / 2, 6);
+    const dearerDebt = await repay({ debtMarketPrice: 1.1 });
+    expect(dearerDebt.collateralSold).toBeCloseTo(collateralSold * 1.1, 6);
   });
 
   it("refreshes the obligation after the repay when another debt remains", async () => {

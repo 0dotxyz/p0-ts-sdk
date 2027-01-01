@@ -237,7 +237,8 @@ export async function fetchSaveReserves(
 /**
  * USD that can still leave a Save pool now, or `undefined` if the pool has no limit. The limit is
  * shared by all of the pool's users and refills over a sliding window. Save doesn't reject a
- * withdrawal over it but withdraws less, so a transaction that spends the full amount fails.
+ * withdrawal over it but withdraws less, so a transaction that spends the full amount fails, or
+ * takes the rest from the wallet if it holds enough of the token.
  * @throws if the pool doesn't exist
  */
 export async function fetchSaveRemainingOutflow(

@@ -183,8 +183,15 @@ export interface MakeRepaySaveWithCollateralTxParams extends Omit<SwapFlowTxPara
   reserves: Map<Address, SaveReserve>;
   /** The debt to repay in full. */
   borrowReserve: Address;
+  /**
+   * Live market price of the debt token (USD per token, UI units), which sizes the swap. Not
+   * `marketPriceWads`: Save stores it on a reserve's last refresh, and below market for some LSTs.
+   */
+  debtMarketPrice: number;
   /** The deposit to repay it with. */
   collateralReserve: Address;
+  /** Live market price of the collateral token (USD per token, UI units), which sizes the swap. */
+  collateralMarketPrice: number;
   /** Bank of the collateral's mint, which the flashloan borrows from. */
   collateralBank: BankType;
 }
@@ -258,8 +265,8 @@ export async function makeRepaySaveWithCollateralTx(
             debtNative.plus(DUST_BUFFER_NATIVE),
             debtReserve.liquidityMintDecimals
           ),
-          repayMarketPrice: Number(debtReserve.marketPriceWads),
-          borrowMarketPrice: Number(collateralReserve.marketPriceWads),
+          repayMarketPrice: params.debtMarketPrice,
+          borrowMarketPrice: params.collateralMarketPrice,
           slippageBps: swapOpts.swapConfig?.slippageBps,
           isRepayAll: true,
         })
